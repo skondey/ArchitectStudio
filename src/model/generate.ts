@@ -1,0 +1,333 @@
+// Turns a confirmed brief into a coordinated building model.
+//
+// Method: every floor is a rectangle cut into strips. Rooms fill the strips and
+// open onto a corridor, stairs and lifts sit at the same place on every floor,
+// and no floor is wider than the floor below it. Because the strips tile the
+// floor exactly, rooms can never overlap or leave gaps. Several strip depths are
+// tried and scored; the best one is kept. The result is a concept, not a
+// structural or code-checked design.
+import { area, courtWall, EPS, FACES, outsideWall, round, segmentLength, sharedWall } from "./geometry";
+import type { Brief, BuildingModel, Level, Opening, Room, Space } from "./schema";
+
+export type LayoutKind = BuildingModel["layout"];
+export const LAYOUTS: { kind: LayoutKind; name: string; about: string }[] = [
+  { kind: "compact", name: "Compact", about: "Rooms on both sides of a central corridor. Keeps more of the plot free." },
+  { kind: "slim", name: "Long and slim", about: "Shallower rooms with more outside wall, for daylight and cross breeze. Uses a wider front." },
+  { kind: "courtyard", name: "Courtyard", about: "Rooms around a private open courtyard. Covers more ground." },
+];
+
+interface Item { name: string; category: Room["category"]; area: number; stepFree: boolean; spaceId: string | null; bedrooms: number; role: Room["role"] }
+interface FloorPlan { index: number; items: Item[] }
+
+const PUBLIC = (b: Brief) => b.buildingType !== "house";
+const isBig = (i: Item) => i.area >= 160 && i.category !== "dwelling";
+const MIN_WIDTH = 1.5;
+
+const expand = (s: Space): Item[] => Array.from({ length: s.count }, (_, i) => ({
+  name: s.count > 1 ? `${s.name} ${i + 1}` : s.name, category: s.category, area: s.area,
+  stepFree: s.stepFree, spaceId: s.id, bedrooms: s.bedrooms, role: "room" as const,
+}));
+
+/** Decides which floor each room goes on, sharing the free rooms out evenly. */
+export function assignFloors(b: Brief): FloorPlan[] {
+  const floors: FloorPlan[] = [];
+  for (let i = -b.basements; i < b.storeys; i++) floors.push({ index: i, items: [] });
+  const at = (i: number) => floors[i + b.basements];
+  const load = (f: FloorPlan) => f.items.reduce((n, i) => n + i.area, 0);
+  at(0).items.push({ name: "Entrance hall", category: "circulation", area: PUBLIC(b) ? 18 : 8, stepFree: true, spaceId: null, bedrooms: 0, role: "entrance" });
+  const free: { item: Item; upper: boolean }[] = [];
+  for (const s of b.spaces) {
+    if (s.category === "outdoor" || (s.category === "parking" && s.floor !== "basement")) continue;
+    if (s.floor === "every") { for (let i = 0; i < b.storeys; i++) at(i).items.push(...expand(s).map((x) => ({ ...x }))); continue; }
+    for (const item of expand(s)) {
+      if (s.floor === "basement" && b.basements) floors.slice(0, b.basements).sort((p, q) => load(p) - load(q))[0].items.push(item);
+      else if (s.floor === "ground" || b.storeys === 1 || s.floor === "basement" || (s.floor === "any" && s.stepFree && b.storeys < 4) || (s.floor === "any" && isBig(item))) at(0).items.push(item);
+      else if (s.floor === "top") at(b.storeys - 1).items.push(item);
+      else free.push({ item, upper: s.floor === "upper" });
+    }
+  }
+  free.sort((p, q) => Number(q.upper) - Number(p.upper) || q.item.area - p.item.area);
+  for (const { item, upper } of free) {
+    const options = floors.filter((f) => f.index >= (upper ? 1 : 0));
+    options.sort((p, q) => load(p) - load(q) || p.index - q.index)[0].items.push(item);
+  }
+  return floors;
+}
+
+interface Slot { strip: string; start: number; length: number; depth: number; vertical: boolean; fixed: number }
+interface Placed { item: Item; slot: Slot; length: number; offset: number }
+
+/** Shares rooms between slots, then stretches each slot's rooms to fill it exactly. */
+function pack(items: Item[], slots: Slot[]): Placed[] | null {
+  const usable = slots.filter((s) => s.length > EPS);
+  if (!usable.length) return items.length ? null : [];
+  const demand = new Map(usable.map((s) => [s, [] as Item[]]));
+  const need = (s: Slot) => demand.get(s)!.reduce((n, i) => n + Math.max(MIN_WIDTH, i.area / s.depth), 0);
+  const total = usable.reduce((n, s) => n + s.length, 0);
+  const wanted = items.reduce((n, i) => n + i.area, 0) / (usable.reduce((n, s) => n + s.length * s.depth, 0) / total);
+  const scale = total / Math.max(wanted, 0.1);
+  for (const item of [...items].sort((a, b) => b.area - a.area)) {
+    let best: Slot | null = null, cost = Infinity;
+    for (const s of usable) {
+      const w = Math.max(MIN_WIDTH, (item.area / s.depth) * Math.min(scale, 1.3));
+      const aspect = Math.max(w / s.depth, s.depth / w);
+      const over = Math.max(0, need(s) * Math.min(scale, 1.3) + w - s.length) / s.length;
+      const c = over * 40 + (aspect - 1) + (item.role === "entrance" && s.strip !== "S" ? 100 : 0) + need(s) / s.length;
+      if (c < cost) { cost = c; best = s; }
+    }
+    demand.get(best!)!.push(item);
+  }
+  const out: Placed[] = [];
+  for (const s of usable) {
+    const list = demand.get(s)!;
+    const sum = need(s);
+    // Leftover length becomes a flexible room instead of stretching rooms too far.
+    if (!list.length || s.length / sum > 1.45) {
+      const spare = list.length ? s.length - sum * 1.12 : s.length;
+      if (spare >= 1.8 || !list.length) list.push({ name: "Flexible room", category: "flexible", area: Math.max(spare, MIN_WIDTH) * s.depth, stepFree: false, spaceId: null, bedrooms: 0, role: "room" });
+    }
+    const order = [...list].sort((a, b) => rank(a) - rank(b));
+    const raw = order.map((i) => Math.max(MIN_WIDTH, i.area / s.depth));
+    const k = s.length / raw.reduce((a, b) => a + b, 0);
+    if (Math.min(...raw) * k < 0.9) return null;
+    let at = s.start;
+    order.forEach((item, i) => {
+      const length = i === order.length - 1 ? s.start + s.length - at : round(raw[i] * k, 2);
+      out.push({ item, slot: s, length, offset: at });
+      at += length;
+    });
+  }
+  return out;
+}
+const ORDER: Room["category"][] = ["circulation", "living", "kitchen", "retail", "assembly", "teaching", "care", "work", "dwelling", "sleeping", "flexible", "wet", "service", "storage", "parking", "outdoor"];
+const rank = (i: Item) => (i.role === "entrance" ? -1 : ORDER.indexOf(i.category));
+
+interface Shape { stretch: number; north: number; south: number; corridor: number; courtDepth: number }
+interface Candidate { model: BuildingModel; score: number }
+
+function storeyHeight(b: Brief, floor: FloorPlan) {
+  if (floor.items.some((i) => ["assembly", "parking"].includes(i.category) || isBig(i))) return b.buildingType === "house" ? 3.2 : 4.5;
+  return ["house", "apartments", "hotel"].includes(b.buildingType) ? 3.2 : 3.6;
+}
+
+function build(b: Brief, floors: FloorPlan[], kind: LayoutKind, shape: Shape): Candidate | null {
+  const { north, south, corridor } = shape;
+  const court = kind === "courtyard";
+  const depth = court ? north + corridor + shape.courtDepth + corridor + south : north + corridor + south;
+  const levelsTotal = b.storeys + b.basements;
+  const stairW = levelsTotal > 1 ? round(Math.max(2.4, Math.min(4.8, 15 / north)), 2) : 0;
+  // A second stair and lifts are planning assumptions that a specialist must confirm.
+  const second = levelsTotal > 1 && PUBLIC(b);
+  const lifts = levelsTotal > 1 && (b.storeys >= 4 || (PUBLIC(b) && levelsTotal > 1)) ? Math.min(4, 1 + Math.floor(b.storeys / 10)) : 0;
+  const liftW = lifts ? round(lifts * 2.2, 2) : 0;
+  const coreW = stairW + liftW;
+
+  const big = floors.map((f) => (court ? [] : f.items.filter(isBig)));
+  const normal = floors.map((f, i) => f.items.filter((x) => !big[i].includes(x)));
+  const side = court ? south : 0; // depth of the east and west wings
+  const bandNeed = normal.map((items) => {
+    const a = items.reduce((n, i) => n + i.area, 0);
+    if (!court) return (a * shape.stretch + (coreW + (second ? stairW : 0)) * north) / (north + south);
+    const wings = 2 * side * shape.courtDepth;
+    return Math.max(2 * side + 2 * corridor + 3, (Math.max(0, a * shape.stretch - wings) + (coreW + (second ? stairW : 0)) * north) / (north + south));
+  });
+  const minBand = Math.max(6, coreW + (second ? stairW : 0) + (second ? 3 : 0));
+  const band = bandNeed.map((w) => Math.max(minBand, w));
+  const block = big.map((items) => items.reduce((n, i) => n + i.area, 0) / depth);
+  // No floor may be wider than the one below it.
+  for (let i = floors.length - 2; i >= 0; i--) {
+    const above = band[i + 1] + block[i + 1], here = band[i] + block[i];
+    if (above > here || here - above < 3) band[i] += Math.max(0, above - here);
+    if (band[i] + block[i] - above > 0 && band[i] + block[i] - above < 2.5 && !block[i]) band[i] = above - block[i];
+  }
+  if (court) band.fill(Math.max(...band));
+  const width = band.map((w, i) => round(w + block[i], 2));
+  const bandW = band.map((w, i) => round(width[i] - block[i], 2));
+  if (Math.max(...width) > 400) return null;
+  const stair2x = second ? round(Math.min(...bandW) - stairW, 2) : 0;
+
+  let counter = 1;
+  const nid = (p: string) => `${p}${counter++}`;
+  const levels: Level[] = [];
+  const rooms: Room[] = [];
+  let penalty = 0, z = 0;
+  const heights = floors.map((f) => storeyHeight(b, f));
+  for (let i = 0; i < b.basements; i++) z -= heights[i];
+
+  for (const [i, floor] of floors.entries()) {
+    const level: Level = { id: `L${floor.index}`, index: floor.index, name: floorName(floor.index), elevation: round(z), height: heights[i], width: width[i], depth: round(depth) };
+    z += heights[i];
+    levels.push(level);
+    const add = (r: Omit<Room, "id" | "levelId">) => {
+      const room: Room = { ...r, id: nid("R"), levelId: level.id, x: round(r.x), y: round(r.y), w: round(r.w), d: round(r.d) };
+      rooms.push(room);
+      return room;
+    };
+    const fixed = (name: string, role: Room["role"], strip: string, x: number, y: number, w: number, d: number) =>
+      add({ name, category: "circulation", x, y, w, d, strip, role, stepFree: role !== "stair", spaceId: null, target: null, unit: null });
+
+    const W = bandW[i], y2 = depth - south;
+    if (stairW) fixed("Stair 1", "stair", "core", 0, 0, stairW, north);
+    if (liftW) fixed(lifts > 1 ? `Lifts (${lifts})` : "Lift", "lift", "core", stairW, 0, liftW, north);
+    if (second) fixed("Stair 2", "stair", "core", stair2x, 0, stairW, north);
+    if (court) {
+      fixed("Corridor north", "corridor", "corridor", 0, north, W, corridor);
+      fixed("Corridor west", "corridor", "corridor", side, north + corridor, corridor, shape.courtDepth);
+      fixed("Corridor east", "corridor", "corridor", W - side - corridor, north + corridor, corridor, shape.courtDepth);
+      fixed("Corridor south", "corridor", "corridor", 0, y2 - corridor, W, corridor);
+    } else fixed("Corridor", "corridor", "corridor", 0, north, W, corridor);
+
+    const slot = (strip: string, start: number, length: number, d: number, vertical = false, at = 0): Slot => ({ strip, start: round(start), length: round(length), depth: d, vertical, fixed: at });
+    const slots: Slot[] = [slot("S", 0, W, south, false, y2)];
+    if (second) slots.push(slot("N1", coreW, stair2x - coreW, north), slot("N2", stair2x + stairW, W - stair2x - stairW, north));
+    else slots.push(slot("N1", coreW, W - coreW, north));
+    if (court) slots.push(slot("W", north + corridor, shape.courtDepth, side, true, 0), slot("E", north + corridor, shape.courtDepth, side, true, W - side));
+    if (slots.some((s) => s.length > EPS && s.length < MIN_WIDTH)) return null;
+    const placed = pack(normal[i], slots);
+    if (!placed) return null;
+    for (const p of placed) {
+      const rect = p.slot.vertical ? { x: p.slot.fixed, y: p.offset, w: side, d: p.length } : { x: p.offset, y: p.slot.fixed, w: p.length, d: p.slot.depth };
+      const got = area(rect), ratio = got / p.item.area, aspect = Math.max(rect.w / rect.d, rect.d / rect.w);
+      // Rooms well below the size asked for count heavily against a layout.
+      penalty += Math.abs(Math.log(ratio)) * 2 + (ratio < 0.92 && p.item.role === "room" ? 4 : 0) + Math.max(0, aspect - 1.6) ** 1.5 * (["living", "kitchen", "sleeping", "teaching"].includes(p.item.category) ? 3 : 1) + (p.item.category === "flexible" ? 1 : 0);
+      const base = { name: p.item.name, category: p.item.category, ...rect, strip: p.slot.strip, role: p.item.role, stepFree: p.item.stepFree, spaceId: p.item.spaceId, target: p.item.role === "room" && p.item.spaceId ? p.item.area : null, unit: null };
+      if (p.item.category === "dwelling") splitFlat(add, base, p.item, p.slot, nid("U"));
+      else add(base);
+    }
+    let x = W;
+    for (const item of big[i]) {
+      const w = item === big[i].at(-1) ? width[i] - x : round(item.area / depth, 2);
+      const aspect = Math.max(w / depth, depth / w);
+      penalty += Math.max(0, aspect - 1.8) * 3;
+      add({ name: item.name, category: item.category, x, y: 0, w, d: depth, strip: "block", role: "room", stepFree: item.stepFree, spaceId: item.spaceId, target: item.area, unit: null });
+      x += w;
+    }
+  }
+
+  const ground = width[b.basements];
+  const outside: BuildingModel["outside"] = [];
+  const cars = b.spaces.filter((s) => s.category === "parking" && !(s.floor === "basement" && b.basements)).reduce((n, s) => n + s.count, 0);
+  if (cars) {
+    const perRow = Math.max(1, Math.min(cars, Math.floor((cars > 3 ? ground : 6) / 2.6)));
+    const rowsN = Math.ceil(cars / perRow);
+    const nearby = cars <= 3;
+    outside.push({ id: nid("X"), kind: "parking", name: cars === 1 ? "Parking space" : `Parking, ${cars} spaces`, x: nearby ? ground + 1 : 0, y: nearby ? depth - 5.5 : depth + 5, w: round(perRow * 2.6), d: rowsN * 5.5 + Math.floor(rowsN / 2) * 6, bays: cars });
+  }
+  const terrace = b.spaces.filter((s) => s.category === "outdoor");
+  let tx = 0;
+  for (const s of terrace) {
+    const a = s.area * s.count, d = Math.min(8, Math.max(2.5, Math.sqrt(a / 2))), w = Math.min(a / d, Math.max(ground - tx, 3));
+    outside.push({ id: nid("X"), kind: "terrace", name: s.name, x: round(tx), y: round(-d), w: round(w), d: round(d), bays: 0 });
+    tx += w + 1;
+  }
+  const W0 = bandW[b.basements];
+  const model: BuildingModel = {
+    schemaVersion: 1, layout: kind, roof: b.roof, levels, rooms, openings: [], outside,
+    courtyard: court ? { x: round(side + corridor), y: round(north + corridor), w: round(W0 - 2 * (side + corridor)), d: shape.courtDepth } : null, nextId: 1,
+  };
+  if (court && model.courtyard!.w < 3) return null;
+  model.nextId = counter;
+  model.openings = autoOpenings(model);
+  const footprint = ground * depth, rooflet = 2 * (ground + depth);
+  const slender = Math.max(ground / depth, depth / ground);
+  penalty = penalty / Math.max(1, rooms.length) * 10 + Math.max(0, slender - (kind === "slim" ? 4 : 2.4)) * 1.5 + (rooflet / Math.sqrt(footprint)) * 0.1;
+  return { model, score: penalty };
+}
+
+export const floorName = (i: number) => (i === 0 ? "Ground floor" : i < 0 ? (i === -1 ? "Basement" : `Basement ${-i}`) : `Floor ${i}`);
+
+/** Divides one flat into rooms. The hall touches the corridor and every other room. */
+function splitFlat(add: (r: Omit<Room, "id" | "levelId">) => Room, base: Omit<Room, "id" | "levelId">, item: Item, slot: Slot, unit: string) {
+  const len = slot.vertical ? base.d : base.w, dep = slot.vertical ? base.w : base.d;
+  const beds = item.bedrooms, bathW = 1.9, hallD = 2;
+  const bedLen = beds ? Math.max((len * 0.62) / beds, 2.7) : 0;
+  const live = beds ? len - bedLen * beds : len - bathW - 1.2;
+  if (dep < 4.6 || live < 2.6) { add({ ...base, unit }); return; }
+  const inner = !(slot.strip === "S" || slot.strip === "E"); // corridor is on the far side for N and W strips
+  // u runs along the corridor, v runs away from it.
+  const put = (name: string, category: Room["category"], u: number, v: number, du: number, dv: number, role: Room["role"] = "room") => {
+    const v0 = inner ? dep - v - dv : v;
+    const r = slot.vertical ? { x: base.x + v0, y: base.y + u, w: dv, d: du } : { x: base.x + u, y: base.y + v0, w: du, d: dv };
+    add({ ...base, ...r, name: `${item.name}: ${name}`, category, role, unit, target: null });
+  };
+  put("living and kitchen", "living", 0, beds ? 0 : hallD, beds ? live : len, beds ? dep : dep - hallD);
+  if (!beds) { put("hall", "circulation", 0, 0, len - bathW, hallD); put("bathroom", "wet", len - bathW, 0, bathW, hallD); return; }
+  put("hall", "circulation", live, 0, len - live - bathW, hallD);
+  put("bathroom", "wet", len - bathW, 0, bathW, hallD);
+  for (let i = 0; i < beds; i++) put(`bedroom ${i + 1}`, "sleeping", live + bedLen * i, hallD, bedLen, dep - hallD);
+}
+
+const WINDOW: Partial<Record<Room["category"], { h: number; sill: number; share: number }>> = {
+  living: { h: 1.9, sill: 0.4, share: 0.5 }, wet: { h: 0.6, sill: 1.6, share: 0.35 }, storage: { h: 0.6, sill: 1.6, share: 0.2 }, service: { h: 0.6, sill: 1.6, share: 0.25 },
+  retail: { h: 2.4, sill: 0.3, share: 0.7 }, work: { h: 1.7, sill: 0.9, share: 0.6 }, teaching: { h: 1.7, sill: 0.9, share: 0.6 }, assembly: { h: 2, sill: 1, share: 0.4 },
+};
+
+/** Adds doors and windows from the room layout. Ids depend on the rooms they join, so they stay stable. */
+export function autoOpenings(m: BuildingModel): Opening[] {
+  const out: Opening[] = [];
+  for (const level of m.levels) {
+    const rooms = m.rooms.filter((r) => r.levelId === level.id);
+    const corridors = rooms.filter((r) => r.role === "corridor");
+    const door = (a: Room, b: Room, width: number, kind: Opening["kind"] = "door", at = 0.5) =>
+      out.push({ id: `D-${a.id}-${b.id}`, levelId: level.id, kind, roomId: a.id, other: b.id, at, width: round(width, 2), height: 2.1, sill: 0 });
+    for (const r of rooms) {
+      if (r.role === "corridor") {
+        for (const c of corridors) if (c.id > r.id && sharedWall(r, c)) { const s = segmentLength(sharedWall(r, c)!); door(r, c, Math.max(0.9, s - 0.1), "passage"); }
+        continue;
+      }
+      const inUnit = r.unit ? rooms.filter((x) => x.unit === r.unit && x.id !== r.id) : [];
+      const hall = inUnit.find((x) => x.category === "circulation");
+      if (hall && r.category !== "circulation") { const s = sharedWall(r, hall); if (s && segmentLength(s) > 0.6) door(r, hall, Math.min(r.category === "wet" ? 0.8 : 0.9, segmentLength(s) - 0.05)); }
+      else {
+        const c = corridors.map((k) => ({ k, s: sharedWall(r, k) })).filter((x) => x.s).sort((p, q) => segmentLength(q.s!) - segmentLength(p.s!))[0];
+        if (c) {
+          const len = segmentLength(c.s!), wide = ["assembly", "retail", "parking"].includes(r.category) || r.role === "entrance";
+          door(r, c.k, Math.min(wide ? 1.8 : r.stepFree || r.category === "care" ? 1.0 : 0.9, Math.max(0.6, len - 0.1)), r.role === "entrance" ? "passage" : "door", len > 4 ? 0.25 : 0.5);
+        } else if (r.strip === "block") {
+          const n = rooms.find((x) => x.strip === "block" && x.x < r.x && sharedWall(x, r)); if (n) door(r, n, 1.8);
+        }
+      }
+      // Living and kitchen rooms side by side read as one open space.
+      if (!r.unit && r.category === "living") for (const k of rooms) if (k.category === "kitchen" && !k.unit) { const s = sharedWall(r, k); if (s) door(r, k, Math.max(0.9, segmentLength(s) * 0.7), "passage"); }
+      if (level.index < 0 || r.role === "lift") continue;
+      const spec = WINDOW[r.category] ?? { h: 1.4, sill: 0.9, share: 0.45 };
+      for (const f of FACES) {
+        const s = outsideWall(r, level, f);
+        if (!s) continue;
+        const len = segmentLength(s);
+        if (r.role === "entrance" && f === "S" && level.index === 0) { out.push({ id: `D-${r.id}-S`, levelId: level.id, kind: "door", roomId: r.id, other: "out:S", at: 0.5, width: round(Math.min(len - 0.3, len > 3.5 ? 1.8 : 1.1), 2), height: 2.3, sill: 0 }); continue; }
+        const long = len >= Math.max(r.w, r.d) - EPS || !out.some((o) => o.roomId === r.id && o.kind === "window");
+        if (len < 1.1 || (!long && r.category === "wet")) continue;
+        const n = Math.max(1, Math.round(len / 5));
+        const each = round(Math.min(3, Math.max(0.6, (len * spec.share) / n)), 2);
+        for (let i = 0; i < n; i++) out.push({ id: `W-${r.id}-${f}${i}`, levelId: level.id, kind: "window", roomId: r.id, other: `out:${f}`, at: round((i + 0.5) / n), width: each, height: Math.min(spec.h, level.height - 0.5 - spec.sill), sill: spec.sill });
+      }
+      const cw = courtWall(r, m.courtyard);
+      if (cw && r.strip !== "corridor") out.push({ id: `W-${r.id}-C`, levelId: level.id, kind: "window", roomId: r.id, other: "court", at: 0.5, width: round(Math.min(3, segmentLength(cw) * 0.5), 2), height: spec.h, sill: spec.sill });
+    }
+    for (const c of corridors) {
+      const cw = level.index >= 0 ? courtWall(c, m.courtyard) : null;
+      if (cw) out.push({ id: `W-${c.id}-C`, levelId: level.id, kind: "window", roomId: c.id, other: "court", at: 0.5, width: round(Math.min(10, segmentLength(cw) * 0.6), 2), height: 2.1, sill: 0.2 });
+    }
+  }
+  return out;
+}
+
+/** Creates the best layout of the requested kind, or explains why it cannot. */
+export function generateModel(brief: Brief, kind: LayoutKind): BuildingModel {
+  const floors = assignFloors(brief);
+  const house = brief.buildingType === "house";
+  const residential = house || ["apartments", "hotel"].includes(brief.buildingType);
+  const deep = kind === "slim" ? [3.2, 3.8, 4.5] : house ? [3.2, 3.8, 4.4, 5] : residential ? [4.8, 5.6, 6.4, 7.2] : [4, 5, 6, 7.2, 8.4];
+  const corridor = house ? 1.3 : 2;
+  const biggest = Math.max(...floors.map((f) => f.items.reduce((n, i) => n + i.area, 0)));
+  const courts = kind === "courtyard" ? [4, 6, 8, 12, 18].filter((c, i) => i < 2 || c < Math.sqrt(biggest) * 0.8) : [0];
+  let best: Candidate | null = null;
+  const minFlat = floors.some((f) => f.items.some((i) => i.category === "dwelling")) ? 5.6 : 0;
+  for (const north of deep.map((d) => Math.max(d, minFlat))) for (const south of deep.map((d) => Math.max(d, minFlat))) for (const courtDepth of courts) for (const stretch of [1, 1.07, 1.15]) {
+    const c = build(brief, floors, kind, { stretch, north, south, corridor, courtDepth });
+    if (c && (!best || c.score < best.score)) best = c;
+  }
+  if (!best) throw new Error("No layout fits this brief. Try fewer rooms on one floor, or more floors.");
+  return best.model;
+}

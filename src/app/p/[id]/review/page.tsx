@@ -1,0 +1,28 @@
+// Comments, people, revision comparison and professional reviews.
+import { CommentForm, CommentStatus, People, ReviewForm } from "@/components/review-forms";
+import { PageHead, when } from "@/components/ui";
+import { STATUS_TEXT } from "@/checks/run";
+import { DISCIPLINES, loadProject, revisionChecks } from "@/lib/projects";
+import { db } from "@/lib/supabase/server";
+import { compareModels } from "@/model/compare";
+import { modelSchema } from "@/model/schema";
+export const metadata = { title: "Comments and reviews" };
+export default async function Review({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ object?: string; a?: string; b?: string }> }) {
+  const p = await loadProject((await params).id), q = await searchParams, client = await db();
+  const [comments, members, revisions, reviews] = await Promise.all([client.from("comments").select("*").eq("project_id", p.id).order("created_at", { ascending: false }), client.from("project_members").select("email,role").eq("project_id", p.id).order("email"), client.from("revisions").select("id,number,note,created_at").eq("project_id", p.id).order("number", { ascending: false }), client.from("reviews").select("*").eq("project_id", p.id).order("created_at", { ascending: false })]);
+  if (comments.error || members.error || revisions.error || reviews.error) throw new Error("Reviews could not be loaded.");
+  const revs = revisions.data, level = new Map(p.model?.levels.map((l) => [l.id, l.name])), names = new Map(p.model?.rooms.map((r) => [r.id, `${r.name}, ${level.get(r.levelId)}`])), number = new Map(revs.map((r) => [r.id, r.number]));
+  let diff: { a: number; b: number; list: string[] } | null = null;
+  const a = Number(q.a), b = Number(q.b);
+  if (a && b && a !== b && revs.some((r) => r.number === a) && revs.some((r) => r.number === b)) {
+    const { data } = await client.from("revisions").select("number,model,brief,site,checks").eq("project_id", p.id).in("number", [a, b]), A = data?.find((r) => r.number === a), B = data?.find((r) => r.number === b);
+    if (A && B) { const ca = new Map(revisionChecks(A).checks.map((c) => [c.id, c])); diff = { a, b, list: [...compareModels(modelSchema.parse(A.model), modelSchema.parse(B.model)), ...revisionChecks(B).checks.flatMap((c) => { const o = ca.get(c.id); return o && o.status !== c.status ? [`Check “${c.title}”: ${STATUS_TEXT[o.status]} → ${STATUS_TEXT[c.status]}`] : []; })] }; }
+  }
+  return <main id="main" className="main"><PageHead title="Comments and reviews">Talk through the design, compare revisions and see professional reviews.</PageHead>
+    <div className="split"><div className="col wide">
+      <CommentForm id={p.id} picked={q.object && names.has(q.object) ? q.object : ""} objects={[...names]} />
+      <People id={p.id} people={members.data} owner={p.role === "owner"} /></div>
+    <div className="col wide"><section className="card col"><h2>Comments</h2>{comments.data.length ? <ul className="plain col wide">{comments.data.map((c) => <li key={c.id} className="col tight" style={{ borderTop: "1px solid var(--line)", paddingTop: 14 }}><div className="row"><span className={`chip ${c.status === "blocking" ? "fail" : c.status === "resolved" ? "pass" : "needs_input"}`}>{{ open: "Open", blocking: "Must be solved", resolved: "Solved" }[c.status as string]}</span><strong>{c.object_id ? names.get(c.object_id) ?? "A room that is no longer in the design" : "Whole project"}</strong></div><p className="wrap" style={{ whiteSpace: "pre-wrap" }}>{c.body}</p><p className="small muted wrap">{c.author_email}, {when(c.created_at)}{c.assignee && `. To answer: ${c.assignee}`}</p><div className="row"><CommentStatus id={p.id} commentId={c.id} resolved={c.status === "resolved"} /></div></li>)}</ul> : <p className="muted">No comments yet.</p>}</section>
+      <section className="card col"><h2>Compare revisions</h2>{revs.length > 1 ? <><form className="row" style={{ alignItems: "end" }}>{(["a", "b"] as const).map((k, i) => <label key={k} className="field" style={{ width: 150 }}><span>{i ? "To" : "From"}</span><select name={k} defaultValue={String(i ? b || revs[0].number : a || revs[1].number)}>{revs.map((r) => <option key={r.id} value={r.number}>Revision {r.number}</option>)}</select></label>)}<button className="btn">Compare</button></form>{diff && <div role="status" className="col tight"><h3>Revision {diff.a} to {diff.b}</h3>{diff.list.length ? <ul style={{ paddingLeft: 18, maxHeight: 360, overflow: "auto" }}>{diff.list.map((d, i) => <li key={i}>{d}</li>)}</ul> : <p>The designs are the same.</p>}</div>}</> : <p className="muted">Save at least two revisions to compare them.</p>}</section>
+      <section className="card col"><h2>Professional reviews</h2><p className="muted">Only people whose licence was verified can record a review. Each review covers one revision and one discipline. It is not a building permit.</p>{reviews.data.length ? <ul className="plain col">{reviews.data.map((r) => <li key={r.id} className="col tight"><div className="row"><span className={`chip ${r.decision === "approved_within_scope" ? "pass" : "needs_input"}`}>{r.decision === "approved_within_scope" ? "Approved within scope" : "Changes needed"}</span><strong>{DISCIPLINES[r.discipline as keyof typeof DISCIPLINES]}, revision {number.get(r.revision_id)}</strong></div><p className="wrap">{r.scope}</p><p className="small muted wrap">{r.reviewer_email}, licence {r.licence_reference}, {when(r.created_at)}</p></li>)}</ul> : <p>No professional has reviewed this design.</p>}{p.role === "reviewer" && revs.length > 0 && <ReviewForm id={p.id} revisions={revs} disciplines={Object.entries(DISCIPLINES)} />}</section></div></div></main>;
+}
