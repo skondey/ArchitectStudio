@@ -22,7 +22,7 @@ Confirmation emails do not leave your computer. Read them at http://127.0.0.1:54
 `npm run db:reset` **erases every local account and project**.
 
 ## Real email for sign-up
-By default, emails from the local database go to a local mailbox at http://127.0.0.1:54324 and not to your inbox. To send real email, copy the SMTP lines from `.env.example` into a file called `.env` in the project folder, fill in `SMTP_PASS` with an app password from your mail provider, then change `"enabled": false` to `true` under `smtp` in `supabase/config.jsonc` and run `npm run db:stop` then `npm run db:start`. With it switched on, the database will not start until all four values are set.
+Sign-up and password-reset emails are sent through a real mail server, so they reach your inbox. Copy the four `SMTP_` lines from `.env.example` into a file called `.env` in the project folder and fill them in. For Yahoo, `SMTP_PASS` is an app password from your Yahoo account security page, not your normal password. The local database will not start until all four are set. To read emails in the local mailbox at http://127.0.0.1:54324 instead, change `"enabled": true` to `false` under `smtp` in `supabase/config.jsonc`. After any change run `npm run db:stop` then `npm run db:start`.
 
 ## Where the Claude key goes
 Open the file `.env.local` in the project folder (it is not in Git). Find the line `ANTHROPIC_API_KEY=` and paste the key straight after the equals sign, with no spaces or quotes. Save, then stop and restart `npm run dev`. Create a key at https://platform.claude.com. If `.env.local` is missing, run `npm run setup`. The app shows a "Demo mode" tag in the studio until the key is read. Never paste the key into chat, email or Git.
