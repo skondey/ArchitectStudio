@@ -6,7 +6,7 @@ import { sheetList } from "@/drawings/drawings";
 import { loadProject } from "@/lib/projects";
 import { db } from "@/lib/supabase/server";
 export const metadata = { title: "Export" };
-const FILES: [string, string][] = [["pdf", "Drawings (PDF)"], ["rooms", "Room list (CSV)"], ["openings", "Doors and windows (CSV)"], ["json", "Project data (JSON)"]];
+const FILES: [string, string][] = [["pdf", "Drawings (PDF)"], ["rooms", "Room list (CSV)"], ["openings", "Doors and windows (CSV)"], ["footings", "Footings (CSV)"], ["fixtures", "Plumbing fixtures (CSV)"], ["circuits", "Electrical circuits (CSV)"], ["columns", "Columns (CSV)"], ["escape", "Escape distances (CSV)"], ["ventilation", "Ventilation (CSV)"], ["json", "Project data (JSON)"]];
 export default async function Export({ params }: { params: Promise<{ id: string }> }) {
   const p = await loadProject((await params).id);
   if (!p.model) return <main id="main" className="main"><PageHead title="Export" /><div className="card col"><h2>Choose a layout first</h2><p className="muted">There is nothing to export yet.</p><div><Link className="btn go" href={`/p/${p.id}/layouts`}>Go to layouts</Link></div></div></main>;

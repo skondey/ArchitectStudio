@@ -6,8 +6,12 @@
 | Room layouts, plans, sizes, schedules, PDF, CSV and JSON | Implemented and tested |
 | Three ADA size rules for US public buildings | Implemented and tested |
 | Elevations, section, roof plan, site sketch, 3D view | Concept only |
+| Foundation plan, footing schedule and soil profile | Concept only. Sized from the bearing pressure you give, or a marked low placeholder |
+| Plumbing and electrical layouts, fixture and circuit schedules | Concept only |
+| Structural frame, fire escape and ventilation sketches, with column, escape and ventilation schedules | Concept only. The assumptions and planning figures are printed on each sheet |
+| Reading a ground report, with every value shown with its source sentence | Implemented and tested. You must confirm the values |
 | Ghana Building Code (GS 1207:2018), US state and local codes, permits | Requires professional completion |
-| Ground, foundations, structure, fire, access, water, power, cooling | Requires professional completion |
+| Ground investigation, foundation design, structure, fire, access, pipe and cable sizes, power supply, cooling | Requires professional completion |
 | Costs, curved walls, DWG, IFC, reading uploaded documents | Unsupported |
 
 ## Known limits
@@ -21,3 +25,12 @@
 - PDF text covers Western European letters only. Others print as "?".
 - No code text is stored. ADA figures come from https://www.access-board.gov/ada/ and were read on 27 December 2026.
 - Accessibility was built towards WCAG 2.2 AA, but has not been audited.
+- Foundation sizes use assumed loads (floors 9 or 11 kN/m², roof 4.5 kN/m², walls 3.5 to 7 kN/m) and square pads. Without a bearing pressure the app uses 75 kPa and says so on every sheet. The app never invents soil values.
+- A ground report is read on the server. Text PDFs are read without sending them anywhere. Claude reads a report only when you tick the box, and every number it returns must be found in the report text or it is flagged. Scans can only be read by Claude and are always flagged for checking.
+- Plumbing and electrical layouts place fixtures and points by usual practice and route straight runs. They do not size pipes, cables or breakers, check the local code or check for clashes.
+- Dragging a room moves it beside the nearest room on the same floor, and a marker shows where it will land. Dragging a blue handle on the selected room's wall resizes it. Both keep every plan whole. Rooms are still arranged in strips along corridors and fill each floor exactly, so a room cannot sit at any spot on the page. That needs a different layout model.
+- Fire distances are straight runs through the doors drawn and use common planning figures (30 m walk, 15 m dead end, one stair above three floors) only to raise flags. Window opening uses a 5% planning figure. Neither is a code.
+- Simple mode shows six everyday views and a "More drawings" list. Architect mode shows every drawing, size and setting.
+- Every country can be chosen. Drawings use feet and inches in the United States, its territories, Liberia and Myanmar, and metres everywhere else. Schedules and CSV files stay in metres, and soil depths are always in metres.
+- Starting room sizes follow the country: larger in places like the US, Canada, Australia and New Zealand, smaller in much of Europe and East Asia, and the international default elsewhere. These are typical planning sizes, not legal minimums. The app has no building code for most countries. It says so and sends you to the local building authority.
+- Every room and floor size is a multiple of 0.1 m. Small rooms such as toilets keep a realistic shape with a lobby in front. Room sizes are measured between wall centres, and every plan shows each room's size and area, the area of the floor, all floors above ground and the ground floor footprint.

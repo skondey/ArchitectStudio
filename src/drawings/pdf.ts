@@ -3,9 +3,12 @@
 import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import type { CheckReport } from "@/checks/run";
 import { STATUS_TEXT } from "@/checks/run";
-import { COUNTRY_NAMES } from "@/checks/registry";
+import { countryName } from "@/model/regions";
 import type { Brief, BuildingModel, Site } from "@/model/schema";
 import { OPENING_HEAD, ROOM_HEAD, schedules, sheetList } from "./drawings";
+import { FOOTING_HEAD } from "./ground";
+import { airRows, escapeRows, frameRows } from "./discipline";
+import { circuitRows, fixtureRows } from "./mep";
 import { PAPER, type Drawing, type Tone } from "./shapes";
 
 export interface ExportInfo { name: string; revision: string; date: string; stage: string; brief: Brief; site: Site; model: BuildingModel; checks: CheckReport; reviews: { discipline: string; decision: string; scope: string; reviewer: string; date: string }[] }
@@ -27,7 +30,7 @@ export async function drawingSet(info: ExportInfo): Promise<Uint8Array> {
     const p = pdf.addPage([W, H]);
     p.drawRectangle({ x: M, y: M, width: W - 2 * M, height: H - 2 * M, borderColor: color("ink"), borderWidth: 1 });
     p.drawLine({ start: { x: M, y: M + BAND }, end: { x: W - M, y: M + BAND }, thickness: 1, color: color("ink") });
-    const cells: [string, string, number][] = [["Project", info.name, 0.2], ["Sheet", `${number}  ${title}`, 0.23], ["Revision", info.revision, 0.13], ["Date", info.date, 0.09], ["Scale at A3", scale, 0.09], ["Units", "Metres", 0.07], ["Stage", info.stage, 0.07], ["Place", [info.site.locality, info.site.region, COUNTRY_NAMES[info.site.country]].filter(Boolean).join(", "), 0.12]];
+    const cells: [string, string, number][] = [["Project", info.name, 0.2], ["Sheet", `${number}  ${title}`, 0.23], ["Revision", info.revision, 0.13], ["Date", info.date, 0.09], ["Scale at A3", scale, 0.09], ["Units", "Metres", 0.07], ["Stage", info.stage, 0.07], ["Place", [info.site.locality, info.site.region, countryName(info.site.country)].filter(Boolean).join(", "), 0.12]];
     let x = M; for (const [k, v, w] of cells) { const cw = w * (W - 2 * M); text(p, k, x + 6, M + BAND - 14, 8, font, "muted"); text(p, v, x + 6, M + BAND - 28, 10, bold, "ink", cw - 12); x += cw; p.drawLine({ start: { x, y: M + 20 }, end: { x, y: M + BAND }, thickness: 0.4, color: color("faint") }); }
     text(p, info.reviews.length ? "CONCEPT ONLY. NOT FOR CONSTRUCTION. Reviews cover only the scope listed on sheet A-001." : "CONCEPT ONLY. NOT REVIEWED. NOT FOR CONSTRUCTION. Structure, fire safety, services and local rules have not been checked.", M + 6, M + 7, 9, bold);
     return p;
@@ -44,7 +47,7 @@ export async function drawingSet(info: ExportInfo): Promise<Uint8Array> {
       rows.slice(i, i + rowsPerPage).forEach((r, k) => put(r, top - 42 - k * line, font));
     }
   };
-  listPages("A-001", "Drawing index", ["Sheet", "Title", "Status"], [0.12, 0.44, 0.44], [...sheets.map((s) => [s.number, s.title, s.drawing ? "Included" : `Missing. Needed from: ${s.missing}`]), ["A-601", "Room schedule", "Included"], ["A-602", "Door and window schedule", "Included"], ["A-901", "Checks and assumptions", "Included"], ...info.reviews.map((r) => ["Review", `${r.discipline}: ${r.decision}`, `${r.reviewer}, ${r.date}. Scope: ${r.scope}`])]);
+  listPages("A-001", "Drawing index", ["Sheet", "Title", "Status"], [0.12, 0.44, 0.44], [...sheets.map((s) => [s.number, s.title, s.drawing ? "Included" : `Missing. Needed from: ${s.missing}`]), ["A-601", "Room schedule", "Included"], ["A-602", "Door and window schedule", "Included"], ["S-601", "Footing schedule (concept)", "Included"], ["P-601", "Plumbing fixture schedule (concept)", "Included"], ["E-601", "Circuit schedule (concept)", "Included"], ["S-602", "Column schedule (concept)", "Included"], ["F-601", "Escape route distances (concept)", "Included"], ["M-601", "Ventilation schedule (concept)", "Included"], ["A-901", "Checks and assumptions", "Included"], ...info.reviews.map((r) => ["Review", `${r.discipline}: ${r.decision}`, `${r.reviewer}, ${r.date}. Scope: ${r.scope}`])]);
 
   const draw = (p: PDFPage, d: Drawing, scale: number) => {
     const k = (1000 / scale) * PT, areaW = W - 2 * M, areaH = H - 2 * M - BAND;
@@ -69,9 +72,15 @@ export async function drawingSet(info: ExportInfo): Promise<Uint8Array> {
     const scale = scaleFor(s.drawing);
     draw(sheet(s.number, s.title, `1:${scale}`), s.drawing, scale);
   }
-  const sch = schedules(info.model);
+  const sch = schedules(info.model, info.site);
   listPages("A-601", "Room schedule", ROOM_HEAD, [0.24, 0.12, 0.1, 0.09, 0.09, 0.09, 0.11, 0.1, 0.06], sch.rooms);
   listPages("A-602", "Door and window schedule", OPENING_HEAD, [0.12, 0.22, 0.12, 0.2, 0.08, 0.08, 0.08, 0.1], sch.openings);
+  listPages("S-601", "Footing schedule (concept, for engineer review)", FOOTING_HEAD, [0.07, 0.15, 0.11, 0.08, 0.15, 0.13, 0.13, 0.18], sch.footings);
+  listPages("P-601", "Plumbing fixture schedule (concept, for engineer review)", ["Floor", "Room", "Fixture", "x (m)", "y (m)"], [0.2, 0.35, 0.2, 0.12, 0.13], fixtureRows(info.model));
+  listPages("E-601", "Circuit schedule (concept, for engineer review)", ["Board", "Circuit", "Kind", "Points"], [0.2, 0.4, 0.25, 0.15], circuitRows(info.model, info.site));
+  listPages("S-602", "Column schedule (concept, for engineer review)", ["Column", "x (m)", "y (m)", "Size (mm)", "Service load at base (kN)"], [0.15, 0.15, 0.15, 0.25, 0.3], frameRows(info.model, info.site));
+  listPages("F-601", "Escape route distances (concept, for fire engineer review)", ["Floor", "From", "Walk (m)", "To"], [0.2, 0.4, 0.15, 0.25], escapeRows(info.model));
+  listPages("M-601", "Ventilation schedule (concept, for mechanical engineer review)", ["Floor", "Room", "Floor area (m²)", "Window area (m²)", "Opening", "Faces", "Cross", "Fan"], [0.12, 0.28, 0.1, 0.1, 0.08, 0.1, 0.07, 0.15], airRows(info.model, info.site));
   listPages("A-901", "Checks and assumptions", ["Item", "Result", "What was found", "Source and limits"], [0.26, 0.1, 0.34, 0.3], [...info.checks.checks.map((c) => [c.title, STATUS_TEXT[c.status], c.found, [c.source, c.limits].filter(Boolean).join(". ")]), ...info.brief.assumptions.map((a) => ["Assumption", a.confirmed ? "Confirmed" : "Not confirmed", a.text, "Brief"]), ...info.brief.unsupported.map((a) => ["Not covered", "", a, "Brief"]), ["Rule set version", "", info.checks.ruleset, ""]]);
   return pdf.save();
 }

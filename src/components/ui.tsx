@@ -18,7 +18,7 @@ const n = (v: number) => Math.round(v * 1000) / 1000;
 function ShapeView({ s, onPick }: { s: Shape; onPick?: (id: string) => void }) {
   const line = (stroke?: Tone, sw = 0.05, dash = false) => (stroke ? { stroke: fill(stroke), strokeWidth: sw, ...(dash ? { strokeDasharray: `${sw * 8} ${sw * 5}` } : {}) } : {});
   switch (s.t) {
-    case "rect": return <rect x={n(s.x)} y={n(s.y)} width={n(s.w)} height={n(s.h)} fill={fill(s.fill)} {...line(s.stroke, s.sw, s.dash)} pointerEvents={s.fill === "none" ? "none" : undefined} {...(s.id && onPick ? { "data-room": s.id, onClick: () => onPick(s.id!) } : {})} />;
+    case "rect": return <rect x={n(s.x)} y={n(s.y)} width={n(s.w)} height={n(s.h)} fill={fill(s.fill)} {...line(s.stroke, s.sw, s.dash)} pointerEvents={s.fill === "none" || s.through ? "none" : undefined} {...(s.id && onPick ? { "data-room": s.id, onClick: () => onPick(s.id!) } : {})} />;
     case "line": return <line x1={n(s.x1)} y1={n(s.y1)} x2={n(s.x2)} y2={n(s.y2)} {...line(s.stroke, s.sw, s.dash)} pointerEvents="none" />;
     case "poly": return <polygon points={s.pts.map(([x, y]) => `${n(x)},${n(y)}`).join(" ")} fill={fill(s.fill)} {...line(s.stroke, s.sw)} />;
     case "arc": {

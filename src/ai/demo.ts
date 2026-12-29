@@ -1,6 +1,9 @@
 // Demo mode: reads common words and numbers without an AI service. It is
 // deliberately simple and the app always labels its results as demo mode.
 import { applyEdit, canResize, EditError, roomLength, type Edit } from "@/model/edit";
+import { area } from "@/model/geometry";
+import { VIEW_NAMES, VIEW_WORDS, type ViewId } from "@/drawings/views";
+import { sizeFor, standardFor } from "@/model/standards";
 import { briefSchema, LIMITS, type Brief, type BuildingModel, type Space } from "@/model/schema";
 import { makeSpace, templateBrief, TYPE_NAMES } from "@/model/templates";
 
@@ -21,7 +24,7 @@ const ROOMS: [RegExp, string, Space["category"], number][] = [
 
 export interface BriefReply { brief: Brief; reply: string; questions: string[] }
 
-export function demoBrief(message: string, current: Brief | null): BriefReply {
+export function demoBrief(message: string, current: Brief | null, country = ""): BriefReply {
   const t = message.replace(/[–—]/g, "-");
   // The building named first wins, so "a house with a home office" is a house.
   const named = TYPES.map(([k, re]) => ({ k, at: t.search(re) })).filter((x) => x.at >= 0).sort((a, b) => Number(b.k === "mixed") - Number(a.k === "mixed") || a.at - b.at);
@@ -30,7 +33,7 @@ export function demoBrief(message: string, current: Brief | null): BriefReply {
   const tooHigh = storeys !== null && storeys > LIMITS.storeys;
   storeys = Math.min(LIMITS.storeys, storeys ?? current?.storeys ?? (type === "house" ? 1 : 2));
   const fresh = !current || current.buildingType !== type || current.storeys !== storeys;
-  const b = structuredClone(fresh ? templateBrief(type, storeys) : current);
+  const b = structuredClone(fresh ? templateBrief(type, storeys, country) : current);
   if (current && fresh) { b.title = current.title; b.priorities = current.priorities; b.budget = current.budget; }
   let next = 100 + b.spaces.length;
   const add = (s: Parameters<typeof makeSpace>[1]) => b.spaces.push(makeSpace(next++, s));
@@ -50,6 +53,27 @@ export function demoBrief(message: string, current: Brief | null): BriefReply {
   }
   const counted: [RegExp, string][] = [[/classroom/i, "Classroom"], [/consulting room/i, "Consulting room"], [/shop/i, "Shop"], [/flat|apartment/i, "Two-bedroom flat"], [/guest room|hotel room|room hotel/i, "Guest room"]];
   for (const [re, name] of counted) { const n = find(t, `${NUM}[- ]*(?:[a-z]+[- ]){0,2}(?:${re.source})s?\\b`); const s = b.spaces.find((x) => x.name === name); if (n && s && !(name === "Shop" && type === "shop")) s.count = Math.min(LIMITS.roomsPerSpace, n); }
+  const stairs = /\b(?:one|single|1)\s+(?:staircase|stair|stairs|stairwell)\b/i.test(t) ? 1 : /\b(?:two|2|double)\s+(?:staircases?|stairs?|stairwells?)\b/i.test(t) ? 2 : null;
+  if (stairs !== null) b.stairs = stairs;
+  let flats: { total: number; perFloor: number | null } | null = null;
+  if (type === "apartments" || type === "mixed") {
+    const FLOOR = "(?:floor|storey|story|level)", UNIT = "(?:apartment|flat|unit)s?", EACH = `(?:\\s+(?:(?:on|in|to)\\s+)?(?:each|every)\\s+${FLOOR}|\\s+per\\s+${FLOOR})`;
+    const per = find(t, `${NUM}[- ]*(?:[a-z]+[- ]){0,2}${UNIT}${EACH}`);
+    const rest = t.replace(new RegExp(`${NUM}[- ]*(?:[a-z]+[- ]){0,2}${UNIT}${EACH}`, "i"), " ");
+    const total = find(rest, `${NUM}[- ]*(?:[a-z]+[- ]){0,2}${UNIT}\\b`);
+    const perFloor = per ?? (total && total % storeys === 0 && type === "apartments" ? total / storeys : null);
+    if (per || total) flats = { total: perFloor ? perFloor * (type === "apartments" ? storeys : storeys - 1) : total!, perFloor };
+    if (flats) {
+      const beds = find(t, `${NUM}[- ]*bed(?:room)?s?\\b`) ?? 2, bedrooms = Math.min(5, beds);
+      const kind = ["Studio flat", "One-bedroom flat", "Two-bedroom flat", "Three-bedroom flat", "Four-bedroom flat", "Five-bedroom flat"][bedrooms], size = [35, 50, 72, 95, 120, 145][bedrooms];
+      drop(/flat/i);
+      if (flats.perFloor && type === "apartments") add([kind, "dwelling", Math.min(LIMITS.roomsPerSpace, flats.perFloor), size, "every", { bedrooms }]);
+      else add([kind, "dwelling", Math.min(LIMITS.roomsPerSpace, flats.total), size, storeys > 1 ? "upper" : "any", { bedrooms }]);
+      const cars = b.spaces.find((s) => s.category === "parking"); if (cars && !find(t, `${NUM}[- ]*(?:cars?\\b|parking|car space)`)) cars.count = Math.min(200, Math.max(cars.count, flats.total));
+    }
+  }
+  if (b.buildingType !== "house" && storeys > 1) b.assumptions = b.assumptions.map((a) => /^(Two|One) stairs? and at least one lift/.test(a.text) ? { ...a, text: b.stairs === 1 ? "One stair and at least one lift are drawn, as you asked. A fire and access specialist must confirm that one stair is enough for this height." : "Two stairs and at least one lift are drawn. A fire and access specialist must confirm the number and size." } : a);
+  if (flats && b.buildingType === "apartments" && !b.assumptions.some((a) => /front door/.test(a.text))) b.assumptions.push({ id: `a${b.assumptions.length + 1}`, text: "Every flat has its own front door onto the shared corridor, reached from the shared lobby, the stair and the lift.", confirmed: false });
   for (const [re, name, category, area] of ROOMS) if (new RegExp(re.source, "i").test(t) && !b.spaces.some((s) => new RegExp(re.source, "i").test(s.name))) add([name, category, 1, area, storeys > 1 && category === "assembly" ? "ground" : "any"]);
   const cars = find(t, `${NUM}[- ]*(?:cars?\\b|parking|car space)`) ?? find(t, `parking for ${NUM}`);
   if (cars || (/parking|garage|carport/i.test(t) && !b.spaces.some((s) => s.category === "parking"))) { drop(/parking/i); add(["Parking space", "parking", Math.min(200, cars ?? 1), 14]); }
@@ -64,26 +88,45 @@ export function demoBrief(message: string, current: Brief | null): BriefReply {
   const rooms = b.spaces.reduce((n, s) => n + s.count, 0);
   return {
     brief: briefSchema.parse(b),
-    reply: `I read this as a ${TYPE_NAMES[type].toLowerCase()} with ${storeys} ${storeys > 1 ? "storeys" : "storey"}${beds && type === "house" ? ` and ${beds} bedrooms` : ""}, ${rooms} spaces in all. Please check the room list and the assumptions, and correct anything I missed.`,
+    reply: `I read this as ${/^[aeiou]/i.test(TYPE_NAMES[type]) ? "an" : "a"} ${TYPE_NAMES[type].toLowerCase()} with ${storeys} ${storeys > 1 ? "storeys" : "storey"}${beds && type === "house" ? ` and ${beds} bedrooms` : ""}${flats ? `, ${flats.total} ${flats.total > 1 ? "flats" : "flat"}${flats.perFloor ? `, ${flats.perFloor} on each floor` : ""}` : ""}${b.stairs ? `, ${b.stairs === 1 ? "one stair" : "two stairs"}` : ""}, ${rooms} spaces in all. Please check the room list and the assumptions, and correct anything I missed.`,
     questions: b.budget ? [] : ["Do you have a budget in mind?"],
   };
 }
 
-export interface EditReply { edits: Edit[]; reply: string }
+export interface EditReply { edits: Edit[]; reply: string; view?: ViewId }
 const CATS: [RegExp, Edit & { type: "addRoom" } extends infer T ? T extends { category: infer C } ? C : never : never, number][] = [[/bed/i, "sleeping", 14], [/bath|toilet|wc|shower/i, "wet", 6], [/kitchen/i, "kitchen", 14], [/store|storage|closet|pantry/i, "storage", 6], [/class/i, "teaching", 55], [/consult|treat|ward/i, "care", 16], [/shop/i, "retail", 40], [/office|study|meeting/i, "work", 14], [/living|lounge/i, "living", 22]];
 
 export function demoEdits(message: string, m: BuildingModel, levelId: string): EditReply {
   const t = message.toLowerCase(), edits: Edit[] = [];
+  // "Show me the plumbing" changes what is on screen and nothing in the design.
+  const ask = /^\s*(?:please\s+|can you\s+|could you\s+)?(?:show|open|display|view|see|go to|take me to|let me see|switch to)\b/.exec(t), wanted = ask ? VIEW_WORDS.find(([re]) => re.test(t.slice(ask[0].length))) : null;
+  if (wanted) return { edits: [], view: wanted[1], reply: `Showing the ${VIEW_NAMES[wanted[1]].plain.toLowerCase()}.` };
   const level = m.levels.find((l) => t.includes(l.name.toLowerCase())) ?? m.levels.find((l) => l.id === levelId)!;
   const named = m.rooms.filter((r) => t.includes(r.name.toLowerCase())).sort((a, b) => b.name.length - a.name.length || Number(b.levelId === level.id) - Number(a.levelId === level.id));
-  const loose = named[0] ?? m.rooms.find((r) => r.levelId === level.id && canResize(r) && r.name.toLowerCase().split(/\W+/).some((w) => w.length > 3 && t.includes(w)));
-  if (/add (another |a |one more )?(floor|storey|level)/.test(t)) edits.push({ type: "addFloor" });
+  const loose = named[0] ?? m.rooms.find((r) => r.levelId === level.id && canResize(r, m) && r.name.toLowerCase().split(/\W+/).some((w) => w.length > 3 && t.includes(w)));
+  const pool = m.rooms.filter((r) => r.role === "room"), here = pool.filter((r) => r.levelId === level.id), big = (list: typeof pool) => [...list].sort((a, b) => area(b) - area(a))[0] ?? null;
+  /** Finds the room a person means by words like "the master bedroom" or "the bathroom". */
+  const findRoom = (phrase: string) => {
+    const key = phrase.replace(/^(the|my|our|a|an)\s+/, "").trim(); if (!key) return null;
+    if (/^(master|main|primary)\b/.test(key)) return big(here.filter((r) => r.category === "sleeping")) ?? big(pool.filter((r) => r.category === "sleeping"));
+    const words = key.split(/\s+/).filter((w) => w.length > 2), has = (r: (typeof pool)[number], re: (w: string) => boolean) => words.length > 0 && words.every(re) && !!r.name;
+    for (const list of [here, pool]) { const whole = list.filter((r) => r.name.toLowerCase().includes(key)); if (whole.length) return big(whole); const some = list.filter((r) => has(r, (w) => r.name.toLowerCase().includes(w.replace(/s$/, "")))); if (some.length) return big(some); }
+    return null;
+  };
+  const nest = /\badd (?:an? |another |one more )?([a-z’ -]+?) (?:in|inside|into|within|to) (?:the |my |our )?([a-z0-9’ -]+?)(?: with | of |[,.]|$)/.exec(t), mover = /\b(?:move|put|place|shift) (?:the |my |our )?([a-z0-9’ -]+?) (next to|beside|near|before|after|by) (?:the |my |our )?([a-z0-9’ -]+?)(?:[,.]|$)/.exec(t);
+  const inner = nest ? findRoom(nest[2]) : null, mover1 = mover ? findRoom(mover[1]) : null, mover2 = mover ? findRoom(mover[3]) : null;
+  if (nest && inner && !m.levels.some((l) => nest[2].includes(l.name.toLowerCase()))) {
+    const name = nest[1].trim().slice(0, 40), size = /(\d+(?:\.\d+)?) ?(?:m2|m²|sq)/.exec(t);
+    edits.push({ type: "addRoomInside", hostId: inner.id, name: name[0].toUpperCase() + name.slice(1), ...(standardFor(name) ? {} : { category: "flexible" as const }), area: sizeFor(name, size ? Number(size[1]) : null) });
+  } else if (mover && mover1 && mover2 && mover1.id !== mover2.id) edits.push({ type: "moveRoom", roomId: mover1.id, nearId: mover2.id, after: mover[2] !== "before" });
+  else if (/add (another |a |one more )?(floor|storey|level)/.test(t)) edits.push({ type: "addFloor" });
   else if (/(remove|delete) (the )?(top|last|upper) (floor|storey)/.test(t)) edits.push({ type: "removeFloor" });
   else if (/roof/.test(t) && /flat|gable|pitched|hip/.test(t)) edits.push({ type: "setRoof", roof: /flat/.test(t) ? "flat" : /hip/.test(t) ? "hip" : "gable" });
   else if (/\badd\b/.test(t)) {
     const name = (/add (?:an? |another |one more )?([a-z' -]+?)(?: of | on | to | in |,|\.|\d|$)/.exec(t)?.[1] ?? "room").trim().slice(0, 40);
     const cat = CATS.find(([re]) => re.test(name)), size = /(\d+(?:\.\d+)?) ?(?:m2|m²|sq)/.exec(t);
-    edits.push({ type: "addRoom", levelId: level.id, name: name[0].toUpperCase() + name.slice(1), category: cat?.[1] ?? "flexible", area: size ? Number(size[1]) : cat?.[2] ?? 12 });
+    const std = standardFor(name);
+    edits.push({ type: "addRoom", levelId: level.id, name: name[0].toUpperCase() + name.slice(1), category: std?.category ?? cat?.[1] ?? "flexible", area: size ? Number(size[1]) : std?.area ?? cat?.[2] ?? 12 });
   } else if (loose && /remove|delete/.test(t)) edits.push({ type: "removeRoom", roomId: loose.id });
   else if (loose && /rename|call/.test(t)) { const to = /(?:to|call (?:it|the \w+)) ["']?([\w' -]+)/.exec(message)?.[1]; if (to) edits.push({ type: "renameRoom", roomId: loose.id, name: to.trim().slice(0, 60) }); }
   else if (loose && /bigger|larger|wider|longer|increase|smaller|narrower|reduce|shrink/.test(t)) {

@@ -8,7 +8,7 @@
   --need: light-dark(#fcebc6, #463411); --need-ink: light-dark(#6f4300, #f7d48a); --not: light-dark(#e4e7e5, #323c3a); --not-ink: light-dark(#3f4947, #cfd8d5);
   --d-ink: light-dark(#17201f, #e9eeec); --d-muted: light-dark(#56605e, #a8b4b0); --d-faint: light-dark(#9aa3a0, #6d7a76); --d-paper: light-dark(#ffffff, #1b2423); --d-floor: light-dark(#fbfbf9, #202b29);
   --d-wet: light-dark(#dfe9f0, #22343f); --d-shared: light-dark(#eef0ee, #2a3634); --d-glass: light-dark(#a9c3d3, #5f8398); --d-wall: light-dark(#dcc7ab, #6b5a44); --d-wallAlt: light-dark(#f4f3ef, #3c4644);
-  --d-roof: light-dark(#c6cac5, #46514e); --d-ground: light-dark(#c9b08c, #4d402c); --d-green: light-dark(#cbd7b5, #33422a); --d-parking: light-dark(#e3e4df, #2b3331); --d-terrace: light-dark(#efe6d8, #3a3427); --d-accent: light-dark(#2146c7, #8fabff);
+  --d-roof: light-dark(#c6cac5, #46514e); --d-ground: light-dark(#c9b08c, #4d402c); --d-green: light-dark(#cbd7b5, #33422a); --d-parking: light-dark(#e3e4df, #2b3331); --d-terrace: light-dark(#efe6d8, #3a3427); --d-timber: light-dark(#b98a5e, #7d5b3c); --d-shade: light-dark(#a89a86, #3b332a); --d-frame: light-dark(#f7f5ef, #33403d); --d-sky: light-dark(#dcebf3, #7da0b5); --d-glassDeep: light-dark(#86a6ba, #46667b); --d-leaf: light-dark(#7fa05f, #4d6b3b); --d-trunk: light-dark(#80644a, #5d4a39); --d-plinth: light-dark(#bdb09b, #4a4237); --d-tile: light-dark(#a7aca6, #5d6864); --d-pipeCold: light-dark(#1d6fb8, #6db3f2); --d-pipeHot: light-dark(#c8431f, #ff8d6b); --d-drain: light-dark(#6b4a2b, #c9a27a); --d-power: light-dark(#b3261e, #ff8a80); --d-light: light-dark(#b58105, #f2c14e); --d-footing: light-dark(#6d6a63, #b9b5ab); --d-soil: light-dark(#cdbb9c, #5a4d3a); --d-furniture: light-dark(#f0ede6, #2b3735); --d-accent: light-dark(#2146c7, #8fabff);
 }
 :root[data-theme="light"], .paper { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
@@ -58,3 +58,5 @@ dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--c
 @media (max-width: 1080px) { .studio { grid-template-columns: 1fr; padding: 14px; } .studio .mid { order: -1; } .rooms { max-height: 260px; } .split { grid-template-columns: 1fr; } }
 @media (max-width: 700px) { .main { padding: 22px 16px 40px; } .bar { padding: 8px 16px; } .steps { padding: 0 8px; } .card { padding: 16px; } }
 @media (prefers-reduced-motion: no-preference) { .btn, .steps a { transition: background .12s, filter .12s; } }
+.canvas.drag svg [data-room] { cursor: grab; touch-action: none; } .canvas.drag { user-select: none; -webkit-user-select: none; }
+.canvas.drag svg [data-room^="wall:x"] { cursor: ew-resize; } .canvas.drag svg [data-room^="wall:y"] { cursor: ns-resize; }

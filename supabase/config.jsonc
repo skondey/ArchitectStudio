@@ -271,16 +271,19 @@
       // Number of seconds before the email OTP expires (defaults to 1 hour).
       "otp_expiry": 3600,
 
-      // Use a production-ready SMTP server
-      // "smtp": {
-      //   "enabled": true,
-      //   "host": "smtp.sendgrid.net",
-      //   "port": 587,
-      //   "user": "apikey",
-      //   "pass": "env(SENDGRID_API_KEY)",
-      //   "admin_email": "admin@email.com",
-      //   "sender_name": "Admin"
-      // },
+      // Real email. While "enabled" is false, emails only reach the local mailbox at http://127.0.0.1:54324.
+      // To send real email: fill in SMTP_HOST, SMTP_USER, SMTP_PASS and SMTP_FROM in .env (see .env.example),
+      // change "enabled" to true, then run npm run db:stop and npm run db:start.
+      // With "enabled" true the database will not start until all four values are set. The port is 465 for Yahoo. Use 587 for most other providers.
+      "smtp": {
+        "enabled": false,
+        "host": "env(SMTP_HOST)",
+        "port": 465,
+        "user": "env(SMTP_USER)",
+        "pass": "env(SMTP_PASS)",
+        "admin_email": "env(SMTP_FROM)",
+        "sender_name": "ArchitectStudio"
+      },
 
       "template": {
         "confirmation": { "subject": "Confirm your ArchitectStudio email", "content_path": "./supabase/templates/confirmation.html" },

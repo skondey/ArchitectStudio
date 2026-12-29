@@ -4,12 +4,15 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { AiError, aiReady, claudeBrief, claudeEdits } from "@/ai/claude";
+import { extractText, getDocumentProxy } from "unpdf";
+import { AiError, aiReady, claudeBrief, claudeEdits, claudeSoil } from "@/ai/claude";
 import { demoBrief, demoEdits, type BriefReply, type EditReply } from "@/ai/demo";
 import { runChecks } from "@/checks/run";
+import { mergeReadings, readSoilText, type AiSoil, type SoilFound } from "@/engineering/soil";
 import { applyEdit, EditError, editSchema } from "@/model/edit";
 import { generateModel, LAYOUTS } from "@/model/generate";
 import { BUILDING_TYPES, briefSchema, emptySite, LIMITS, siteSchema, type Brief, type BuildingModel } from "@/model/schema";
+import { isCountry } from "@/model/regions";
 import { templateBrief } from "@/model/templates";
 import { DISCIPLINES, isId, readProject } from "./projects";
 import { currentUser, db } from "./supabase/server";
@@ -42,12 +45,13 @@ async function save({ id, version, patch = {}, model, label = "", fromBrief = fa
 }
 
 // Projects ------------------------------------------------------------------
-export async function createProject(type: Brief["buildingType"], storeys: number, blank = false): Promise<Result> {
+export async function createProject(type: Brief["buildingType"], storeys: number, blank = false, country = ""): Promise<Result> {
+  if (!isCountry(country)) return fail("Choose a country from the list.");
   const t = z.enum(BUILDING_TYPES).safeParse(type), n = z.number().int().min(1).max(LIMITS.storeys).safeParse(storeys);
   if (!t.success || !n.success) return fail(`Choose a building type and between 1 and ${LIMITS.storeys} storeys.`);
-  const brief = templateBrief(t.data, n.data);
+  const brief = templateBrief(t.data, n.data, country);
   if (blank) brief.title = "New project";
-  const { data, error } = await (await db()).rpc("create_project", { p_name: brief.title, p_brief: brief, p_site: emptySite() });
+  const { data, error } = await (await db()).rpc("create_project", { p_name: brief.title, p_brief: brief, p_site: { ...emptySite(), country } });
   if (error) return dbFail(error);
   redirect(`/p/${data}/describe${blank ? "?new=1" : ""}`);
 }
@@ -55,7 +59,7 @@ export async function changeBuilding(id: string, version: number, type: Brief["b
   const t = z.enum(BUILDING_TYPES).safeParse(type), n = z.number().int().min(1).max(LIMITS.storeys).safeParse(storeys);
   if (!t.success || !n.success) return fail(`Choose a building type and between 1 and ${LIMITS.storeys} storeys.`);
   const { p, error } = await editable(id); if (error) return error;
-  return save({ id, version, patch: { brief: { ...templateBrief(t.data, n.data), title: p.name } } });
+  return save({ id, version, patch: { brief: { ...templateBrief(t.data, n.data, p.site.country), title: p.name } } });
 }
 export async function renameProject(id: string, version: number, name: string): Promise<Result<number>> {
   const n = z.string().trim().min(1).max(80).safeParse(name);
@@ -139,8 +143,8 @@ async function allowance(): Promise<string | null> {
 }
 export async function askBrief(id: string, message: string, current: Brief): Promise<Result<BriefReply & { demo: boolean }>> {
   const m = messageSchema.safeParse(message), b = briefSchema.safeParse(current); if (!m.success || !b.success) return fail("Write between 2 and 4,000 letters.");
-  const { error } = await editable(id); if (error) return error;
-  if (!aiReady()) return done({ ...demoBrief(m.data, b.data), demo: true });
+  const { p, error } = await editable(id); if (error) return error;
+  if (!aiReady()) return done({ ...demoBrief(m.data, b.data, p.site.country), demo: true });
   const stop = await allowance(); if (stop) return fail(stop);
   try { return done({ ...(await claudeBrief(m.data, b.data)), demo: false }); } catch (e) { if (e instanceof AiError) return fail(e.message, "error"); throw e; }
 }
@@ -177,6 +181,33 @@ export async function removeFile(id: string, fileId: string): Promise<Result> {
   const { error: e } = await client.storage.from("project-files").remove([f.path]); if (e) return fail("The file could not be deleted.", "error");
   const { error: e2 } = await client.from("files").delete().eq("id", fileId); if (e2) return dbFail(e2);
   revalidatePath(`/p/${id}/site`); return done(undefined);
+}
+
+/** Reads an uploaded ground report. Text is read here on the server. Claude is asked only when the user allowed it, and anything it returns must match the report's own words. */
+export async function readSoilReport(id: string, fileId: string, useClaude: boolean): Promise<Result<SoilFound>> {
+  if (!isId(id) || !z.uuid().safeParse(fileId).success) return fail("That file cannot be read.");
+  const { error } = await editable(id); if (error) return error;
+  const client = await db();
+  const { data: f } = await client.from("files").select("path,mime,name").eq("id", fileId).eq("project_id", id).maybeSingle();
+  if (!f) return fail("That file no longer exists.");
+  const { data: blob, error: e } = await client.storage.from("project-files").download(f.path);
+  if (e || !blob) return fail("The file could not be opened. Please try again.", "error");
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let pages: string[] = [];
+  if (f.mime === "application/pdf") { try { pages = (await extractText(await getDocumentProxy(bytes.slice()), { mergePages: false })).text.slice(0, 120); } catch { pages = []; } }
+  const hadText = pages.join("").trim().length > 200, notes: string[] = [];
+  let ai: AiSoil | null = null;
+  if (useClaude) {
+    if (!aiReady()) notes.push("Reading with Claude needs an API key, so only the text reading was used.");
+    else {
+      const stop = await allowance(); if (stop) return fail(stop);
+      try { ai = await claudeSoil(hadText ? { text: pages.map((p, i) => `--- page ${i + 1} ---\n${p}`).join("\n") } : { data: bytes, mime: f.mime }); }
+      catch (err) { if (err instanceof AiError) notes.push(err.message); else throw err; }
+    }
+  }
+  if (!hadText && !ai) notes.push("This file has no readable text. It may be a scan. Type the numbers in, or let Claude read it.");
+  const merged = mergeReadings(readSoilText(pages), ai, pages);
+  return done({ ...merged, notes: [...notes, ...merged.notes], hadText, usedClaude: !!ai, fileName: f.name });
 }
 
 // Comments, people and reviews ---------------------------------------------------------
