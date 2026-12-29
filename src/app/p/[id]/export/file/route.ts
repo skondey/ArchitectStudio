@@ -3,6 +3,9 @@ import type { NextRequest } from "next/server";
 import { runChecks } from "@/checks/run";
 import { RULESET_VERSION, SOURCES } from "@/checks/registry";
 import { OPENING_HEAD, ROOM_HEAD, schedules } from "@/drawings/drawings";
+import { FOOTING_HEAD } from "@/drawings/ground";
+import { airRows, escapeRows, frameRows } from "@/drawings/discipline";
+import { circuitRows, fixtureRows } from "@/drawings/mep";
 import { drawingSet, type ExportInfo } from "@/drawings/pdf";
 import { DISCIPLINES, readProject, revisionChecks } from "@/lib/projects";
 import { currentUser, db } from "@/lib/supabase/server";
@@ -33,10 +36,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const base = `${info.name} ${info.revision}`.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 80) || "design";
   const send = (body: BodyInit, type: string, name: string) => new Response(body, { headers: { "content-type": type, "content-disposition": `attachment; filename="${name}"`, "cache-control": "private, no-store", "x-content-type-options": "nosniff" } });
   if (format === "pdf") return send(new Uint8Array(await drawingSet(info)), "application/pdf", `${base}.pdf`);
-  if (format === "rooms" || format === "openings") {
-    const s = schedules(info.model), head = format === "rooms" ? ROOM_HEAD : OPENING_HEAD;
-    return send(`\uFEFF${[head, ...s[format]].map((r) => r.map(cell).join(",")).join("\r\n")}\r\n`, "text/csv; charset=utf-8", `${base}-${format}.csv`);
+  if (format === "rooms" || format === "openings" || format === "footings" || format === "fixtures" || format === "circuits" || format === "columns" || format === "escape" || format === "ventilation") {
+    const s = schedules(info.model, info.site), table = format === "fixtures" ? { head: ["Floor", "Room", "Fixture", "x (m)", "y (m)"], rows: fixtureRows(info.model) } : format === "circuits" ? { head: ["Board", "Circuit", "Kind", "Points"], rows: circuitRows(info.model, info.site) } : format === "columns" ? { head: ["Column", "x (m)", "y (m)", "Size (mm)", "Service load at base (kN)"], rows: frameRows(info.model, info.site) } : format === "escape" ? { head: ["Floor", "From", "Walk (m)", "To"], rows: escapeRows(info.model) } : format === "ventilation" ? { head: ["Floor", "Room", "Floor area (m²)", "Window area (m²)", "Opening", "Faces", "Cross", "Fan"], rows: airRows(info.model, info.site) } : { head: format === "rooms" ? ROOM_HEAD : format === "openings" ? OPENING_HEAD : FOOTING_HEAD, rows: s[format as "rooms" | "openings" | "footings"] };
+    return send(`\uFEFF${[table.head, ...table.rows].map((r) => r.map(cell).join(",")).join("\r\n")}\r\n`, "text/csv; charset=utf-8", `${base}-${format}.csv`);
   }
   if (format === "json") return send(JSON.stringify({ format: "architectstudio.project", formatVersion: 1, warning: "Concept only. Not reviewed for construction.", units: "metres", origin: "North-west corner of the building. x is east, y is south.", ...info, ruleset: RULESET_VERSION, sources: SOURCES }, null, 1), "application/json", `${base}.json`);
-  return no(400, "Choose pdf, rooms, openings or json.");
+  return no(400, "Choose pdf, rooms, openings, footings, fixtures, circuits, columns, escape, ventilation or json.");
 }

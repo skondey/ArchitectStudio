@@ -58,6 +58,7 @@ export function BriefEditor({ id, version, initial, canEdit, blank, demo }: { id
           <label className="field"><span>Storeys above ground</span><input type="number" min={1} max={LIMITS.storeys} value={brief.storeys} onChange={(e) => edit({ storeys: num(e.target.value, 1, LIMITS.storeys) })} /></label>
           <label className="field"><span>Basements</span><input type="number" min={0} max={LIMITS.basements} value={brief.basements} onChange={(e) => edit({ basements: num(e.target.value, 0, LIMITS.basements) })} /></label>
           <label className="field"><span>Roof</span><select value={brief.roof} onChange={(e) => edit({ roof: e.target.value as Brief["roof"] })}><option value="flat">Flat</option><option value="gable">Pitched, two sides</option><option value="hip">Pitched, four sides</option></select></label>
+          <label className="field"><span>Stairs</span><select value={brief.stairs} onChange={(e) => edit({ stairs: Number(e.target.value) })}><option value={0}>Let the app choose</option><option value={1}>One stair</option><option value={2}>Two stairs</option></select></label>
           <label className="field"><span>Budget, if you have one</span><input value={brief.budget} maxLength={120} onChange={(e) => put({ ...brief, budget: e.target.value })} /></label>
           <label className="field" style={{ gridColumn: "1 / -1" }}><span>Wishes and priorities</span><textarea style={{ minHeight: 70 }} value={brief.priorities} maxLength={600} onChange={(e) => put({ ...brief, priorities: e.target.value })} /></label>
         </div>

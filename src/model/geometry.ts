@@ -28,9 +28,30 @@ export function sharedWall(a: Rect, b: Rect): Segment | null {
 export type Face = "N" | "S" | "E" | "W";
 export const FACES: Face[] = ["N", "S", "E", "W"];
 
+/** Which way a room steps back. Only the two long sides of a building do this. */
+type Stepped = Rect & { strip?: string; setback?: number };
+const steps = (r: Stepped): "N" | "S" | null => (!r.setback ? null : r.strip === "S" ? "S" : r.strip?.startsWith("N") ? "N" : null);
+/** The covered outdoor space in front of a room that steps back. */
+export function recess(r: Stepped): Rect | null {
+  const to = steps(r);
+  return to ? { x: r.x, y: to === "S" ? r.y + r.d : r.y - r.setback!, w: r.w, d: r.setback! } : null;
+}
+/** A room together with its porch, veranda or balcony. */
+export function cell(r: Stepped): Rect {
+  const to = steps(r);
+  return to ? { x: r.x, y: to === "N" ? r.y - r.setback! : r.y, w: r.w, d: r.d + r.setback! } : r;
+}
+/** Walls of neighbouring rooms that face into a porch, veranda or balcony. */
+export function recessSides(rooms: Room[]): { a: string; seg: Segment }[] {
+  const out: { a: string; seg: Segment }[] = [];
+  for (const o of rooms) { const c = recess(o); if (c) for (const b of rooms) if (b !== o) { const seg = sharedWall(b, c); if (seg) out.push({ a: b.id, seg }); } }
+  return out;
+}
+
 /** The part of a room's edge that is on the outside of its floor, if any. */
-export function outsideWall(room: Rect, level: Pick<Level, "width" | "depth">, face: Face): Segment | null {
-  const { x, y, w, d } = room;
+export function outsideWall(room: Stepped, level: Pick<Level, "width" | "depth">, face: Face): Segment | null {
+  const { x, y, w, d } = room, to = steps(room);
+  if (to && face === to) return to === "S" ? { x1: x, y1: y + d, x2: x + w, y2: y + d } : { x1: x, y1: y, x2: x + w, y2: y };
   if (face === "N" && y < EPS) return { x1: x, y1: 0, x2: x + w, y2: 0 };
   if (face === "S" && Math.abs(y + d - level.depth) < EPS) return { x1: x, y1: level.depth, x2: x + w, y2: level.depth };
   if (face === "W" && x < EPS) return { x1: 0, y1: y, x2: 0, y2: y + d };
@@ -69,4 +90,17 @@ export function openingSegment(m: BuildingModel, ix: ModelIndex, o: Opening): Se
   return isHorizontal(wall)
     ? { x1: wall.x1 + c - half, y1: wall.y1, x2: wall.x1 + c + half, y2: wall.y1 }
     : { x1: wall.x1, y1: wall.y1 + c - half, x2: wall.x1, y2: wall.y1 + c + half };
+}
+
+/** Interior walls (once each) and outside walls of one floor. */
+export function wallLines(m: BuildingModel, ix: ModelIndex, level: Level) {
+  const rooms = ix.byLevel.get(level.id)!;
+  const inside: { a: string; b: string; seg: Segment }[] = [], outside: { a: string; seg: Segment }[] = [];
+  rooms.forEach((a, i) => {
+    for (const b of rooms.slice(i + 1)) { const seg = sharedWall(a, b); if (seg) inside.push({ a: a.id, b: b.id, seg }); }
+    for (const f of FACES) { const seg = outsideWall(a, level, f); if (seg) outside.push({ a: a.id, seg }); }
+    const seg = courtWall(a, m.courtyard); if (seg) outside.push({ a: a.id, seg });
+  });
+  outside.push(...recessSides(rooms));
+  return { inside, outside };
 }

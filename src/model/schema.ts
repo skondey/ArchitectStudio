@@ -2,6 +2,7 @@
 // All lengths are metres and all areas are square metres. Plan origin is the
 // north-west corner of the building: x grows east, y grows south.
 import { z } from "zod";
+import { isCountry } from "./regions";
 
 export const BUILDING_TYPES = [
   "house", "apartments", "school", "clinic", "hall", "office",
@@ -43,6 +44,8 @@ export const briefSchema = z.object({
   basements: z.number().int().min(0).max(LIMITS.basements),
   spaces: z.array(spaceSchema).min(1).max(LIMITS.spaces),
   roof: z.enum(["flat", "gable", "hip"]),
+  /** Stairs the user asked for. 0 lets the app choose. */
+  stairs: z.number().int().min(0).max(2).default(0),
   budget: z.string().trim().max(120),
   priorities: z.string().trim().max(600),
   assumptions: z.array(assumptionSchema).max(20),
@@ -62,8 +65,26 @@ const fact = z.object({ value: z.string().trim().max(300), source: z.enum(SOURCE
 export type SiteFact = z.infer<typeof fact>;
 export const SITE_FACTS = ["groundInvestigation", "groundwater", "levels", "setbacks", "easements", "utilities", "drainage", "hazards"] as const;
 
+/** One layer of ground from a borehole or test pit log. Depths are metres below ground level. */
+export const soilLayerSchema = z.object({ from: z.number().min(0).max(200), to: z.number().min(0).max(200), description: z.string().trim().min(1).max(200), spt: z.number().int().min(0).max(100).nullable().default(null) });
+export type SoilLayer = z.infer<typeof soilLayerSchema>;
+/** Ground data. Nothing here is guessed: a number is either typed in, read from a report and confirmed, or left empty. */
+export const soilSchema = z.object({
+  /** Allowable bearing pressure in kilopascals (kN/m²). */
+  bearing: z.number().positive().max(5000).nullable(),
+  /** "tested" only when the user confirms the number comes from a ground investigation report. */
+  bearingSource: z.enum(["unknown", "assumed", "user", "extracted", "tested"]),
+  foundingDepth: z.number().min(0.3).max(30).nullable(),
+  groundwaterDepth: z.number().min(0).max(100).nullable(),
+  layers: z.array(soilLayerSchema).max(30),
+  reportFileId: z.string().max(60).nullable(),
+  /** What was read from the report and where, so a person can check it against the page. */
+  evidence: z.array(z.object({ field: z.string().max(60), value: z.string().max(200), page: z.number().int().min(0).max(5000).nullable(), quote: z.string().max(400), verified: z.boolean().optional() })).max(40),
+  reportNote: z.string().max(400),
+}).default({ bearing: null, bearingSource: "unknown", foundingDepth: null, groundwaterDepth: null, layers: [], reportFileId: null, evidence: [], reportNote: "" });
+
 export const siteSchema = z.object({
-  country: z.enum(["", "GH", "US", "other"]),
+  country: z.string().refine(isCountry, "Choose a country from the list."),
   region: z.string().trim().max(80),
   locality: z.string().trim().max(80),
   plotWidth: z.number().positive().max(5000).nullable(),
@@ -71,11 +92,13 @@ export const siteSchema = z.object({
   plotSource: z.enum(SOURCES),
   ground: z.enum(["unknown", "clay", "sand", "rock", "fill", "sloping"]),
   facts: z.record(z.enum(SITE_FACTS), fact),
+  soil: soilSchema,
 });
 export type Site = z.infer<typeof siteSchema>;
 
 export const emptySite = (): Site => ({
   country: "", region: "", locality: "", plotWidth: null, plotDepth: null, plotSource: "unknown", ground: "unknown",
+  soil: { bearing: null, bearingSource: "unknown", foundingDepth: null, groundwaterDepth: null, layers: [], reportFileId: null, evidence: [], reportNote: "" },
   facts: Object.fromEntries(SITE_FACTS.map((k) => [k, { value: "", source: "unknown", date: "" }])) as Site["facts"],
 });
 
@@ -89,6 +112,11 @@ export const roomSchema = z.object({
   stepFree: z.boolean(), spaceId: z.string().max(40).nullable(), target: num.nullable(),
   /** Rooms inside one flat share a unit id. */
   unit: z.string().max(60).nullable(),
+  /** How far the room's outer wall steps back from the edge of the floor. The
+   *  covered space this leaves is a porch, veranda or balcony. */
+  setback: num.min(0).max(4).default(0),
+  /** For a room carved out of another room, such as an ensuite: the id of the room it opens from. */
+  within: z.string().max(60).nullable().default(null),
 });
 export type Room = z.infer<typeof roomSchema>;
 

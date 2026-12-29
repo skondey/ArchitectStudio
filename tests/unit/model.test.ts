@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { applyEdit, canResize, EditError, geometryProblems, roomLength, unreachableRooms } from "@/model/edit";
 import { generateModel, LAYOUTS } from "@/model/generate";
-import { area, hostWall, indexModel, openingSegment, segmentLength } from "@/model/geometry";
+import { area, cell, hostWall, recess, indexModel, openingSegment, segmentLength } from "@/model/geometry";
 import { BUILDING_TYPES, briefSchema, modelSchema, type Brief } from "@/model/schema";
 import { makeSpace, templateBrief } from "@/model/templates";
 
@@ -25,7 +25,7 @@ describe("generated layouts", () => {
 
   it("keeps every requested room, including the four-bedroom example", () => {
     const b = templateBrief("house", 2);
-    b.spaces = b.spaces.filter((s) => s.name !== "Bedroom");
+    b.spaces = b.spaces.filter((s) => s.category !== "sleeping");
     b.spaces.push(makeSpace(20, ["Bedroom", "sleeping", 3, 15, "upper"]), makeSpace(21, ["Accessible bedroom", "sleeping", 1, 18, "ground", { stepFree: true }]));
     const m = sound(b, "compact");
     expect(m.rooms.filter((r) => r.category === "sleeping")).toHaveLength(4);
@@ -42,6 +42,34 @@ describe("generated layouts", () => {
   it("is repeatable", () => expect(generateModel(templateBrief("clinic", 3), "compact")).toEqual(generateModel(templateBrief("clinic", 3), "compact")));
 });
 
+describe("porches, verandas and balconies", () => {
+  it("gives every house a porch, and outdoor cover on each floor", () => {
+    for (const storeys of [1, 2, 3]) for (const { kind } of LAYOUTS) {
+      const m = sound(templateBrief("house", storeys), kind);
+      expect(m.rooms.find((r) => r.role === "entrance")!.setback).toBeGreaterThan(0.8);
+      for (const l of m.levels) expect(m.rooms.some((r) => r.levelId === l.id && recess(r)), `${storeys} ${kind} ${l.name}`).toBe(true);
+    }
+  });
+  it("never shrinks rooms below the brief to make space for them", () => {
+    for (const type of ["house", "apartments", "clinic", "hotel"] as const) for (const storeys of [1, 2, 3]) for (const { kind } of LAYOUTS)
+      for (const r of generateModel(templateBrief(type, storeys), kind).rooms) if (r.target) expect(area(r), `${type} ${storeys} ${kind} ${r.name}`).toBeGreaterThanOrEqual(r.target * 0.9);
+  });
+  it("still opens designs saved before they existed", () => {
+    const old = JSON.parse(JSON.stringify(generateModel(templateBrief("clinic", 2), "compact"))) as { rooms: Record<string, unknown>[] };
+    for (const r of old.rooms) { if (r.setback) { r.d = Number(r.d) + Number(r.setback); if (r.strip !== "S") r.y = Number(r.y) - Number(r.setback); } delete r.setback; }
+    const m = modelSchema.parse(old); expect(geometryProblems(m)).toEqual([]); expect(m.rooms.every((r) => r.setback === 0)).toBe(true);
+  });
+  it("keeps the plan sound when rooms beside them are resized, swapped, added or removed", () => {
+    for (const { kind } of LAYOUTS) {
+      const m = generateModel(templateBrief("house", 2), kind), stepped = m.rooms.filter((r) => r.setback && canResize(r));
+      for (const r of stepped) for (const by of [-0.4, 0.4]) { const n = applyEdit(m, { type: "resizeRoom", roomId: r.id, length: roomLength(r) + by }).model; expect(geometryProblems(n)).toEqual([]); expect(unreachableRooms(n)).toEqual([]); }
+      for (const r of stepped) { const o = m.rooms.find((x) => x.levelId === r.levelId && x.strip === r.strip && x !== r && canResize(x)); if (o) expect(geometryProblems(applyEdit(m, { type: "swapRooms", roomId: r.id, otherId: o.id }).model)).toEqual([]); }
+      for (const l of m.levels) expect(geometryProblems(applyEdit(m, { type: "addRoom", levelId: l.id, name: "Study", category: "work", area: 7 }).model)).toEqual([]);
+      const gone = stepped.find((r) => r.role === "room")!; expect(geometryProblems(applyEdit(m, { type: "removeRoom", roomId: gone.id }).model)).toEqual([]);
+    }
+  });
+});
+
 describe("edits", () => {
   const base = generateModel(templateBrief("house", 2), "compact");
   const r = base.rooms.find((x) => x.category === "living")!;
@@ -49,7 +77,9 @@ describe("edits", () => {
     const { model, changes } = applyEdit(base, { type: "resizeRoom", roomId: r.id, length: roomLength(r) + 0.5 });
     expect(roomLength(model.rooms.find((x) => x.id === r.id)!)).toBeCloseTo(roomLength(r) + 0.5);
     expect(changes.length).toBeGreaterThan(1);
-    expect(model.rooms.reduce((n, x) => n + area(x), 0)).toBeCloseTo(base.rooms.reduce((n, x) => n + area(x), 0), 0);
+    // Verandas and balconies count too: moving a wall beside one trades indoor for covered space.
+    const covered = (m: typeof base) => m.rooms.reduce((n, x) => n + area(cell(x)), 0);
+    expect(covered(model)).toBeCloseTo(covered(base), 1);
   });
   it("does not change the model it was given", () => { const copy = structuredClone(base); applyEdit(base, { type: "addFloor" }); expect(base).toEqual(copy); });
   it("refuses impossible sizes", () => expect(() => applyEdit(base, { type: "resizeRoom", roomId: r.id, length: 60 })).toThrow(EditError));
