@@ -2,6 +2,6 @@
 import { buildingChoices } from "@/components/building-choices";
 import { BuildingPicker } from "@/components/building-picker";
 import { AppHeader, PageHead } from "@/components/ui";
-import { requireUser } from "@/lib/supabase/server";
+import { currentProfile, requireUser } from "@/lib/supabase/server";
 export const metadata = { title: "Choose a building" };
-export default async function New() { await requireUser(); return <><AppHeader /><main id="main" className="main"><PageHead title="What would you like to build?">You can change everything later.</PageHead><BuildingPicker choices={buildingChoices()} /></main></>; }
+export default async function New() { await requireUser(); return <><AppHeader admin={(await currentProfile())?.role === "admin"} /><main id="main" className="main"><PageHead title="What would you like to build?">You can change everything later.</PageHead><BuildingPicker choices={buildingChoices()} /></main></>; }
