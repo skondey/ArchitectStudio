@@ -6,6 +6,11 @@ import { areaText, lengthText, levelText, sizeText, type Units } from "@/model/u
 import { unitsFor } from "@/model/regions";
 import { emptySite, type BuildingModel, type Level, type Room, type Site } from "@/model/schema";
 import { chain, dimension, label } from "./dims";
+import { grain, material } from "./hatch";
+import { finishOf } from "@/model/catalog";
+import { eavesOf, lookOf, pitchOf, roomLook, shade } from "./look";
+import { section } from "./section";
+export { section } from "./section";
 import { doorShapes, plantShapes, roofCourses, windowShapes } from "./facade";
 import { furnish } from "./furniture";
 import { footingSchedule, foundationPlan, soilProfile } from "./ground";
@@ -20,7 +25,7 @@ export const FACE_NAMES: Record<Face, string> = { N: "North", S: "South", E: "Ea
 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const size2 = (r: { w: number; d: number }, u: Units) => sizeText(r.w, r.d, u);
-export function floorPlan(m: BuildingModel, levelId: string, highlight?: string, u: Units = "metric"): Drawing {
+export function floorPlan(m: BuildingModel, levelId: string, highlight?: string, u: Units = "metric", rendered = false): Drawing {
   const ix = indexModel(m), level = ix.levels.get(levelId)!, rooms = ix.byLevel.get(levelId)!, s: Shape[] = [];
   const T = Math.min(0.6, Math.max(0.42, level.width / 45));
   if (level.index === 0) for (const o of m.outside) { s.push({ t: "rect", x: o.x, y: o.y, w: o.w, h: o.d, fill: o.kind === "terrace" ? "terrace" : "parking", stroke: "faint", sw: 0.04, dash: true }); label(s, o.name, null, o.x, o.y, o.w, o.d); }
@@ -28,15 +33,17 @@ export function floorPlan(m: BuildingModel, levelId: string, highlight?: string,
   const tone = (r: Room): Tone => (r.category === "wet" ? "wet" : r.role === "corridor" || r.role === "entrance" || (r.unit && r.category === "circulation") ? "shared" : "floor");
   for (const r of rooms) {
     const fill = tone(r), porch = recess(r);
-    if (porch) { s.push({ t: "rect", x: porch.x, y: porch.y, w: porch.w, h: porch.d, fill: "terrace", stroke: "muted", sw: 0.05 }); label(s, porchName(r, level), null, porch.x, porch.y, porch.w, porch.d); }
-    s.push({ t: "rect", x: r.x, y: r.y, w: r.w, h: r.d, fill, id: r.id });
+    if (porch && r.open) s.push({ t: "rect", x: porch.x, y: porch.y, w: porch.w, h: porch.d, fill: "none", stroke: "muted", sw: 0.03, dash: true });
+    else if (porch) { s.push({ t: "rect", x: porch.x, y: porch.y, w: porch.w, h: porch.d, fill: "terrace", stroke: "muted", sw: 0.05 }); label(s, porchName(r, level), null, porch.x, porch.y, porch.w, porch.d); }
+    s.push({ t: "rect", x: r.x, y: r.y, w: r.w, h: r.d, fill, id: r.id, ...(rendered && finishOf(roomLook(m, r).floor) ? { paint: shade(finishOf(roomLook(m, r).floor)!.color, 1.45) } : {}) });
+    if (rendered) { const f = finishOf(roomLook(m, r).floor); if (f) s.push(...grain({ x: r.x, y: r.y, w: r.w, h: r.d }, { ...f, color: shade(f.color, 1.45), line: shade(f.line ?? f.color, 1.3) }, 1.6)); }
     if (r.role === "stair") {
       const alongX = r.w > r.d, n = 12, run = (alongX ? r.w : r.d) - 0.9;
       for (let i = 0; i <= n; i++) { const p = 0.45 + (i * run) / n; s.push(alongX ? { t: "line", x1: r.x + p, y1: r.y + 0.15, x2: r.x + p, y2: r.y + r.d - 0.15, stroke: "faint", sw: 0.03 } : { t: "line", x1: r.x + 0.15, y1: r.y + p, x2: r.x + r.w - 0.15, y2: r.y + p, stroke: "faint", sw: 0.03 }); }
     }
     if (r.role === "lift") s.push({ t: "line", x1: r.x, y1: r.y, x2: r.x + r.w, y2: r.y + r.d, stroke: "faint", sw: 0.03 }, { t: "line", x1: r.x + r.w, y1: r.y, x2: r.x, y2: r.y + r.d, stroke: "faint", sw: 0.03 });
   }
-  for (const f of furnish(m, ix, level)) s.push({ t: "rect", x: f.x, y: f.y, w: f.w, h: f.d, fill: f.kind === "rug" ? "shared" : f.kind === "white" ? "paper" : "furniture", stroke: "faint", sw: 0.02, through: true });
+  for (const f of furnish(m, ix, level)) s.push({ t: "rect", x: f.x, y: f.y, w: f.w, h: f.d, fill: f.kind === "rug" ? "shared" : f.kind === "white" ? "paper" : "furniture", ...(rendered && f.color ? { paint: shade(f.color, 1.25) } : {}), stroke: "faint", sw: 0.02, through: true });
   if (highlight && ix.rooms.get(highlight)?.levelId === levelId) { const r = ix.rooms.get(highlight)!; s.push({ t: "rect", x: r.x, y: r.y, w: r.w, h: r.d, fill: "none", stroke: "accent", sw: 0.3 }); }
   const walls = wallLines(m, ix, level);
   for (const w of walls.inside) s.push({ t: "line", ...w.seg, stroke: "ink", sw: 0.12 });
@@ -81,11 +88,9 @@ export function floorPlan(m: BuildingModel, levelId: string, highlight?: string,
 /** Name for the covered space in front of a room. */
 export const porchName = (r: Room, level: Pick<Level, "index">) => (level.index > 0 ? "Balcony" : r.role === "entrance" ? "Porch" : "Veranda");
 
-/** How far a pitched roof reaches past the walls. */
-export const eaves = 0.6;
 export const pitched = (m: BuildingModel) => m.roof !== "flat";
 const topLevel = (m: BuildingModel) => m.levels.reduce((a, b) => (b.index > a.index ? b : a));
-export const roofRise = (m: BuildingModel) => { const top = topLevel(m), c = m.courtyard; return m.roof === "flat" ? 0.4 : c ? Math.min(3.5, Math.min(c.x, c.y, top.depth - c.y - c.d) * 0.3) : Math.min(top.depth * 0.24, 6); };
+export const roofRise = (m: BuildingModel) => { const top = topLevel(m), c = m.courtyard; return m.roof === "flat" ? 0.4 : c ? Math.min(3.5, Math.min(c.x, c.y, top.depth - c.y - c.d) * pitchOf(m) * 0.625) : Math.min((top.depth / 2) * pitchOf(m), 8); };
 /** A smaller gable over the front room that stands forward of its neighbours. */
 export function frontGable(m: BuildingModel): { x: number; w: number; rise: number } | null {
   const top = topLevel(m); if (!pitched(m) || m.courtyard) return null;
@@ -100,13 +105,19 @@ export function leanTos(m: BuildingModel): { x: number; w: number; z: number; ri
 }
 const above = (m: BuildingModel) => m.levels.filter((l) => l.index >= 0).sort((a, b) => a.index - b.index);
 
+/** "Match the style" becomes the kind of opening that belongs to it. */
+export type WindowKind = "casement" | "sliding" | "picture" | "louvre" | "grid";
+export type DoorKind = "panel" | "glazed" | "plain" | "sliding";
+export const windowKind = (s: string, d?: { grid?: boolean; frameBox?: boolean; fins?: boolean }): WindowKind => (s === "auto" ? (d?.grid ? "grid" : d?.frameBox ? "sliding" : "casement") : ["casement", "sliding", "picture", "louvre", "grid"].includes(s) ? (s as WindowKind) : "casement");
+export const doorKind = (s: string): DoorKind => (["glazed", "plain", "sliding"].includes(s) ? (s as DoorKind) : "panel");
 export function elevation(m: BuildingModel, face: Face, u: Units = "metric"): Drawing {
   const ix = indexModel(m), s: Shape[] = [], ls = above(m), ns = face === "N" || face === "S", ground = ls[0], top = ls.at(-1)!;
   const span = ns ? ground.width : ground.depth, mirror = face === "N" || face === "E", rise = roofRise(m), H = top.elevation + top.height;
   const X = (a: number, w = 0) => (mirror ? span - a - w : a);
   const size = Math.min(0.9, Math.max(0.4, span / 40));
   const rw = ns ? top.width : top.depth;
-  const o = eaves, court = m.courtyard, hip = m.roof === "hip" || !!court;
+  const o = eavesOf(m), court = m.courtyard, hip = m.roof === "hip" || !!court, look = lookOf(m), roofPaint = look ? { paint: look.outside.roof.color } : {}, trim = look ? { paint: look.style.detail.steel ? "#a9a7a1" : shade(look.outside.wall.color, 0.86) } : {};
+  const wallPaint = (l: Level) => (look ? { paint: look.outside[look.style.accentGround && l.index === 0 ? "accent" : "wall"].color } : {});
   // Lawn, then trees that stand behind the building.
   const W0 = Math.max(...m.levels.map((l) => l.width)), D0 = ground.depth, plants = planting(m);
   const along = (p: Plant) => X(ns ? p.x : p.y), inFront = (p: Plant) => (ns ? (face === "S" ? p.y > D0 / 2 : p.y < D0 / 2) : face === "E" ? p.x > W0 / 2 : p.x < W0 / 2);
@@ -116,48 +127,64 @@ export function elevation(m: BuildingModel, face: Face, u: Units = "metric"): Dr
   if (m.roof !== "flat") {
     const inset = court ? (ns ? court.x : court.y) / 2 : hip ? Math.min(top.depth / 2, top.width / 2, rw / 2) : ns ? 0 : rw / 2, x = X(0, rw);
     const pts: [number, number][] = [[x - o, -H], [x + (ns && !hip ? -o : inset), -H - rise], [x + rw - (ns && !hip ? -o : inset), -H - rise], [x + rw + o, -H]], gable = !ns && !hip;
-    s.push({ t: "poly", pts, fill: gable ? "wallAlt" : "roof", stroke: "ink", sw: 0.05 });
-    if (!gable) s.push(...roofCourses(pts, rise));
-    s.push({ t: "rect", x: x - o, y: -H - 0.14, w: rw + 2 * o, h: 0.14, fill: "frame", stroke: "ink", sw: 0.03 });
+    s.push({ t: "poly", pts, fill: gable ? "wallAlt" : "roof", ...(gable ? wallPaint(top) : roofPaint), stroke: "ink", sw: 0.05 });
+    if (!gable) s.push(...roofCourses(pts, rise, look ? shade(look.outside.roof.color, 0.72) : undefined));
+    // The roof edge is seen as a band that runs up both slopes of a gable.
+    else if (look) { const t = 0.22, [a, b, , d] = pts; s.push({ t: "poly", pts: [a, b, d, [d[0] - t * 1.6, d[1]], [b[0], b[1] + t * 1.5], [a[0] + t * 1.6, a[1]]], fill: "roof", ...roofPaint, stroke: "ink", sw: 0.03 }); }
+    s.push({ t: "rect", x: x - o, y: -H - 0.14, w: rw + 2 * o, h: 0.14, fill: "frame", ...(look ? { paint: shade(look.outside.roof.color, 0.8) } : {}), stroke: "ink", sw: 0.03 });
     for (const t of leanTos(m)) {
-      if (ns) { const n = X(t.x, t.w), far = mirror ? n - o : n + t.w + o, near = mirror ? n + t.w : n; s.push({ t: "poly", pts: [[near, -t.z], [near, -t.z - t.rise], [far, -t.z]], fill: "roof", stroke: "ink", sw: 0.05 }); }
-      else if (face === "E") { const n = Math.min(t.w, span / 2.2); s.push({ t: "poly", pts: [[-o, -t.z], [n, -t.z - t.rise], [span - n, -t.z - t.rise], [span + o, -t.z]], fill: "roof", stroke: "ink", sw: 0.05 }); }
+      if (ns) { const n = X(t.x, t.w), far = mirror ? n - o : n + t.w + o, near = mirror ? n + t.w : n; s.push({ t: "poly", pts: [[near, -t.z], [near, -t.z - t.rise], [far, -t.z]], fill: "roof", ...roofPaint, stroke: "ink", sw: 0.05 }); }
+      else if (face === "E") { const n = Math.min(t.w, span / 2.2); s.push({ t: "poly", pts: [[-o, -t.z], [n, -t.z - t.rise], [span - n, -t.z - t.rise], [span + o, -t.z]], fill: "roof", ...roofPaint, stroke: "ink", sw: 0.05 }); }
     }
   }
   for (const l of [...ls].reverse()) {
     const w = ns ? l.width : l.depth, isTop = l === top, cap = isTop && m.roof === "flat" ? rise : 0;
-    s.push({ t: "rect", x: X(0, w), y: -(l.elevation + l.height + cap), w, h: l.height + cap, fill: l.index > 0 ? "wallAlt" : "wall", stroke: "ink", sw: 0.05 });
+    s.push({ t: "rect", x: X(0, w), y: -(l.elevation + l.height + cap), w, h: l.height + cap, fill: l.index > 0 ? "wallAlt" : "wall", ...wallPaint(l), stroke: "ink", sw: 0.05 });
+    if (look) s.push(...grain({ x: X(0, w), y: -(l.elevation + l.height + cap), w, h: l.height + cap }, look.outside[look.style.accentGround && l.index === 0 ? "accent" : "wall"], Math.max(1, span / 26)));
     const next = ls[ls.indexOf(l) + 1];
-    if (next && m.roof === "flat" && ns && l.width - next.width > 0.3) s.push({ t: "rect", x: X(next.width, l.width - next.width), y: -(l.elevation + l.height + 0.4), w: l.width - next.width, h: 0.4, fill: l.index > 0 ? "wallAlt" : "wall", stroke: "ink", sw: 0.05 });
+    if (next && m.roof === "flat" && ns && l.width - next.width > 0.3) s.push({ t: "rect", x: X(next.width, l.width - next.width), y: -(l.elevation + l.height + 0.4), w: l.width - next.width, h: 0.4, fill: l.index > 0 ? "wallAlt" : "wall", ...wallPaint(l), stroke: "ink", sw: 0.05 });
     // A band at each floor and a cap on a flat roof, so the building has horizontal lines like a real one.
-    if (l.index > 0) s.push({ t: "rect", x: X(0, w) - 0.08, y: -l.elevation - 0.09, w: w + 0.16, h: 0.18, fill: "frame", stroke: "ink", sw: 0.03 });
-    if (isTop && m.roof === "flat") s.push({ t: "rect", x: X(0, w) - 0.15, y: -(l.elevation + l.height + cap) - 0.1, w: w + 0.3, h: 0.12, fill: "frame", stroke: "ink", sw: 0.03 });
-    if (isTop && m.roof !== "flat") s.push({ t: "rect", x: X(0, w), y: -H, w, h: 0.3, fill: "shade" });
+    if (l.index > 0) s.push({ t: "rect", x: X(0, w) - 0.08, y: -l.elevation - (look?.style.band ?? 0.18) / 2, w: w + 0.16, h: look?.style.band ?? 0.18, fill: "frame", ...trim, stroke: "ink", sw: 0.03 });
+    if (isTop && m.roof === "flat") s.push({ t: "rect", x: X(0, w) - 0.15, y: -(l.elevation + l.height + cap) - 0.1, w: w + 0.3, h: 0.12, fill: "frame", ...(look ? { paint: shade(look.outside.frame.color, 1.05) } : {}), stroke: "ink", sw: 0.03 });
+    // Contemporary buildings read as a box in a frame.
+    if (isTop && look?.style.detail.frameBox && m.roof === "flat") { const paint = shade(look.outside.wall.color, 1.5), z0 = l.elevation, zt = l.elevation + l.height + cap; for (const q of [{ x: X(0, w) - 0.3, y: -zt - 0.05, w: w + 0.6, h: 0.42 }, { x: X(0, w) - 0.3, y: -zt, w: 0.34, h: zt - z0 }, { x: X(0, w) + w - 0.04, y: -zt, w: 0.34, h: zt - z0 }, ...(l.index > 0 ? [{ x: X(0, w) - 0.3, y: -z0 - 0.16, w: w + 0.6, h: 0.32 }] : [])]) s.push({ t: "rect", ...q, fill: "frame", paint, stroke: "ink", sw: 0.03 }); }
+    if (isTop && m.roof !== "flat") s.push({ t: "rect", x: X(0, w), y: -H, w, h: 0.3, fill: "shade", ...(look ? { paint: shade(wallPaint(l).paint!, 0.72) } : {}) });
   }
   const gw = ns ? ground.width : ground.depth;
-  s.push({ t: "rect", x: X(0, gw), y: -0.45, w: gw, h: 0.45, fill: "plinth", stroke: "ink", sw: 0.03 });
+  s.push({ t: "rect", x: X(0, gw), y: -0.45, w: gw, h: 0.45, fill: "plinth", ...(look ? { paint: "#98938a" } : {}), stroke: "ink", sw: 0.03 });
   // Porches, verandas and balconies: a shaded back wall with posts in front.
   const open = m.rooms.flatMap((r) => { const p = recess(r), l = ix.levels.get(r.levelId)!; return p && l.index >= 0 ? [{ r, p, l }] : []; }), posts: Shape[] = [];
   for (const { r, p, l } of open) {
     const onFace = (r.strip === "S") === (face === "S") && ns, end = face === "W" ? p.x < EPS : face === "E" && Math.abs(p.x + p.w - l.width) < EPS;
     if (!onFace && !end) continue;
     const a = ns ? p.x : p.y, w = ns ? p.w : p.d, x = X(a, w), z = l.elevation, h = l.height - 0.3;
-    s.push({ t: "rect", x, y: -(z + h), w, h, fill: ns ? "timber" : "shade", stroke: "ink", sw: 0.04 }); if (ns) s.push({ t: "rect", x, y: -(z + h), w, h: 0.45, fill: "shade" });
-    const n = ns ? Math.max(1, Math.round(w / 3.2)) : 0;
-    for (let i = 1; i < n; i++) posts.push({ t: "rect", x: x + (i * w) / n - 0.09, y: -(z + h), w: 0.18, h, fill: "wallAlt", stroke: "ink", sw: 0.03 });
+    const back = look?.outside[r.open ? "wall" : "accent"];
+    s.push({ t: "rect", x, y: -(z + h), w, h, fill: ns ? "timber" : "shade", ...(back ? { paint: shade(back.color, ns ? 0.9 : 0.6) } : {}), stroke: "ink", sw: 0.04 }); if (back && ns) s.push(...grain({ x, y: -(z + h), w, h }, back, Math.max(1, span / 26)));
+    // An open notch has no posts and no rail: only a shadow down one side.
+    if (r.open) { if (ns) s.push({ t: "rect", x, y: -(z + h), w: Math.min(0.35, w / 6), h, fill: "shade", paint: shade(back?.color ?? "#a89a86", 0.65) }); continue; }
+    if (ns) s.push({ t: "rect", x, y: -(z + h), w, h: 0.45, fill: "shade", ...(back ? { paint: shade(back.color, 0.6) } : {}) });
+    const n = ns ? (look?.style.detail.frameBox && w < 7.5 ? 1 : Math.max(1, Math.round(w / 3.2))) : 0;
+    const post = look ? { paint: look.style.detail.fins ? "#8a5a34" : look.style.detail.steel || look.style.detail.frameBox ? look.outside.frame.color : shade(look.outside.wall.color, 1.05) } : {};
+    for (let i = 1; i < n; i++) posts.push({ t: "rect", x: x + (i * w) / n - 0.09, y: -(z + h), w: 0.18, h, fill: "wallAlt", ...post, stroke: "ink", sw: 0.03 });
+    if (ns && look?.style.detail.arches && n) for (let i = 0; i < n; i++) { const a0 = x + (i * w) / n, b0 = x + ((i + 1) * w) / n, r0 = (b0 - a0) / 2, up = Math.min(r0, h * 0.32), y0 = -(z + h), arc: [number, number][] = Array.from({ length: 17 }, (_, k) => { const t = (k / 16) * Math.PI; return [b0 - r0 + r0 * Math.cos(t), y0 + 0.18 + up - up * Math.sin(t)]; }); posts.push({ t: "poly", pts: [[a0, y0], [b0, y0], ...arc], fill: "wallAlt", ...post, stroke: "ink", sw: 0.03 }); }
+    // Upright timber screens give shade on the sunny part of a porch.
+    if (ns && look?.style.detail.fins && w > 2) { const sw = Math.min(1.6, w * 0.32); for (let q = 0; q < sw; q += 0.16) posts.push({ t: "rect", x: x + 0.12 + q, y: -(z + h), w: 0.07, h, fill: "timber", paint: "#9a683e", stroke: "ink", sw: 0.012 }); }
     if (l.index > 0) { posts.push({ t: "rect", x, y: -(z + 1.08), w, h: 0.07, fill: "ink" }); if (m.levels.length <= 12) for (let i = 1, c = Math.round(w / 0.3); i < c; i++) posts.push({ t: "line", x1: x + (i * w) / c, y1: -(z + 1.05), x2: x + (i * w) / c, y2: -z, stroke: "ink", sw: 0.025 }); }
   }
   for (const o of m.openings) {
     if (o.other !== `out:${face}`) continue;
     const g = openingSegment(m, ix, o), l = ix.levels.get(o.levelId)!; if (!g || l.index < 0) continue;
     const a = ns ? g.x1 : g.y1, w = segmentLength(g), y = -(l.elevation + o.sill + o.height);
-    s.push(...(o.kind === "door" ? doorShapes(X(a, w), y, w, o.height, o.id, l.index === 0 && o.sill === 0) : windowShapes(X(a, w), y, w, o.height, o.id, o.sill > 0.3)));
+    const main = o.kind === "door" && l.index === 0 && ix.rooms.get(o.roomId)?.role === "entrance", px = X(a, w), d = look?.style.detail, frame = look?.outside.frame.color;
+    if (o.kind !== "window") s.push(...doorShapes(px, y, w, o.height, o.id, l.index === 0 && o.sill === 0, frame, look?.outside.door.color, doorKind(o.style)));
+    else { if (d?.shutters && o.sill > 0.3) for (const q of [px - w * 0.24 - 0.04, px + w + 0.04]) s.push(...material({ x: q, y, w: w * 0.24, h: o.height }, "slatwall", 0.7).map((k) => (k.t === "rect" ? { ...k, paint: look!.outside.door.color, stroke: "ink" as const, sw: 0.02 } : k.t === "path" ? { ...k, ink: shade(look!.outside.door.color, 0.7) } : k))); s.push(...windowShapes(px, y, w, o.height, o.id, o.sill > 0.3, frame, windowKind(o.style, d))); }
+    if (main && d?.steel) s.push({ t: "rect", x: px - 0.6, y: y - 0.42, w: w + 1.2, h: 0.14, fill: "ink", paint: "#26282a" }, { t: "line", x1: px - 0.5, y1: y - 0.4, x2: px - 0.1, y2: y - 1.1, stroke: "ink", sw: 0.03 }, { t: "line", x1: px + w + 0.5, y1: y - 0.4, x2: px + w + 0.1, y2: y - 1.1, stroke: "ink", sw: 0.03 });
   }
   s.push(...posts);
   const f = face === "S" ? frontGable(m) : null;
-  if (f) s.push({ t: "poly", pts: [[f.x - 0.4, -H], [f.x + f.w / 2, -H - f.rise - 0.1], [f.x + f.w + 0.4, -H]], fill: "roof", stroke: "ink", sw: 0.05 }, { t: "poly", pts: [[f.x, -H], [f.x + f.w / 2, -H - f.rise + 0.12], [f.x + f.w, -H]], fill: "wallAlt", stroke: "ink", sw: 0.03 });
+  if (f) s.push({ t: "poly", pts: [[f.x - 0.4, -H], [f.x + f.w / 2, -H - f.rise - 0.1], [f.x + f.w + 0.4, -H]], fill: "roof", ...roofPaint, stroke: "ink", sw: 0.05 }, { t: "poly", pts: [[f.x, -H], [f.x + f.w / 2, -H - f.rise + 0.12], [f.x + f.w, -H]], fill: "wallAlt", ...wallPaint(top), stroke: "ink", sw: 0.03 });
   // Trees in front of the building and low shrubs along its foot.
-  for (const p of seen.filter(inFront)) s.push(...plantShapes(p, along(p)));
+  for (const p of seen.filter((p) => inFront(p) && (along(p) < 0 || along(p) > span))) s.push(...plantShapes(p, along(p)));
   if (face === "S") for (const p of plants.filter((p) => !p.tree && p.y > D0 && p.y < D0 + 1.4)) s.push(...plantShapes(p, p.x));
   s.push({ t: "line", x1: -1.5, y1: 0, x2: span + 1.5, y2: 0, stroke: "ink", sw: 0.1 });
   let lastY = Infinity;
@@ -165,32 +192,9 @@ export function elevation(m: BuildingModel, face: Face, u: Units = "metric"): Dr
   return { title: `${FACE_NAMES[face]} elevation`, alt: `${FACE_NAMES[face]} elevation. ${ls.length} floors above ground, ${len(H, u)} to the top of the walls.`, x: -2, y: -H - rise - 1, w: span + 3.8 + size * 4.2, h: H + rise + 2.2, shapes: s };
 }
 
-/** A cut from north to south through the first stair, or the middle of the plan. */
-export function section(m: BuildingModel, u: Units = "metric"): Drawing {
-  const s: Shape[] = [], levels = [...m.levels].sort((a, b) => a.index - b.index), stair = m.rooms.find((r) => r.role === "stair");
-  const cut = stair ? stair.x + stair.w / 2 : Math.min(...levels.map((l) => l.width)) / 2, depth = levels[0].depth, top = levels.at(-1)!, H = top.elevation + top.height, low = levels[0].elevation, rise = roofRise(m);
-  const size = Math.min(0.8, Math.max(0.36, depth / 28));
-  s.push({ t: "rect", x: -3, y: 0, w: depth + 6, h: Math.max(1.6, -low + 1), fill: "ground" });
-  for (const l of levels) {
-    s.push({ t: "rect", x: 0, y: -(l.elevation + l.height), w: depth, h: l.height, fill: "floor" });
-    for (const r of m.rooms.filter((r) => r.levelId === l.id && r.x < cut && r.x + r.w > cut)) {
-      for (const y of [r.y, r.y + r.d]) s.push({ t: "line", x1: y, y1: -l.elevation, x2: y, y2: -(l.elevation + l.height), stroke: "ink", sw: y < EPS || Math.abs(y - depth) < EPS ? 0.3 : 0.12 });
-      label(s, r.name, null, r.y, -(l.elevation + l.height), r.d, l.height);
-    }
-    if (m.courtyard && cut > m.courtyard.x && cut < m.courtyard.x + m.courtyard.w) s.push({ t: "rect", x: m.courtyard.y, y: -(l.elevation + l.height), w: m.courtyard.d, h: l.height, fill: "paper" });
-    s.push({ t: "rect", x: 0, y: -l.elevation, w: depth, h: 0.25, fill: "ink" });
-  }
-  s.push({ t: "rect", x: 0, y: -H - 0.25, w: depth, h: 0.25, fill: "ink" });
-  const c = m.courtyard, spans = c ? [[-eaves, c.y], [c.y + c.d, depth + eaves]] : [[-eaves, depth + eaves]];
-  if (m.roof !== "flat") for (const [a, b] of spans) s.push({ t: "poly", pts: [[a, -H - 0.25], [(a + b) / 2, -H - 0.12 - rise], [b, -H - 0.25]], fill: "roof", stroke: "ink", sw: 0.06 });
-  s.push({ t: "line", x1: -3, y1: 0, x2: 0, y2: 0, stroke: "ink", sw: 0.1 }, { t: "line", x1: depth, y1: 0, x2: depth + 3, y2: 0, stroke: "ink", sw: 0.1 });
-  for (const l of levels) s.push({ t: "text", x: depth + 0.8, y: -l.elevation - 0.15, text: `${levelText(l.elevation, u)} ${l.name}`, size });
-  return { title: "Section A-A", alt: `Section from north to south, ${len(cut, u)} from the west side. Floor thicknesses are symbols, not designed sizes.`, x: -3.2, y: -H - rise - 0.8, w: depth + 6.4 + size * 8, h: H + rise + Math.max(1.6, -low + 1) + 1, shapes: s };
-}
-
 export function roofPlan(m: BuildingModel, u: Units = "metric"): Drawing {
   const s: Shape[] = [], ls = above(m), g = ls[0], top = ls.at(-1)!, T = Math.max(0.42, g.width / 45);
-  for (const l of ls) s.push({ t: "rect", x: 0, y: 0, w: l.width, h: l.depth, fill: l === top ? "roof" : "shared", stroke: "ink", sw: 0.08 });
+  for (const l of ls) s.push({ t: "rect", x: 0, y: 0, w: l.width, h: l.depth, fill: l === top ? "roof" : "shared", ...(l === top && lookOf(m) ? { paint: lookOf(m)!.outside.roof.color } : {}), stroke: "ink", sw: 0.08 });
   if (m.courtyard) s.push({ t: "rect", x: m.courtyard.x, y: m.courtyard.y, w: m.courtyard.w, h: m.courtyard.d, fill: "green", stroke: "ink", sw: 0.08 });
   const D = top.depth, W = top.width, f = frontGable(m), c = m.courtyard;
   if (f) s.push({ t: "line", x1: f.x + f.w / 2, y1: D, x2: f.x + f.w / 2, y2: D / 2, stroke: "ink", sw: 0.05 }, { t: "line", x1: f.x, y1: D, x2: f.x + f.w / 2, y2: D / 2 + 0.3, stroke: "ink", sw: 0.05 }, { t: "line", x1: f.x + f.w, y1: D, x2: f.x + f.w / 2, y2: D / 2 + 0.3, stroke: "ink", sw: 0.05 });
@@ -249,7 +253,7 @@ export function sheetList(m: BuildingModel, site: Site): Sheet[] {
   ls.forEach((l, i) => { const d = floorPlan(m, l.id, undefined, u); out.push({ number: `A-${101 + i}`, title: d.title, drawing: d }); });
   out.push({ number: "A-190", title: "Roof plan", drawing: roofPlan(m, u) });
   (["N", "S", "E", "W"] as Face[]).forEach((f, i) => out.push({ number: `A-${201 + i}`, title: `${FACE_NAMES[f]} elevation`, drawing: elevation(m, f, u) }));
-  out.push({ number: "A-301", title: "Section A-A", drawing: section(m, u) });
+  out.push({ number: "A-301", title: "Section A-A", drawing: section(m, u, site) });
   out.push({ number: "S-101", title: "Foundation plan (concept)", drawing: foundationPlan(m, site) }, { number: "S-102", title: "Soil profile", drawing: soilProfile(m, site) });
   // Floors with the same rooms in the same places share one services sheet.
   const groups: Level[][] = [];

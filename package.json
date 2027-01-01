@@ -19,6 +19,7 @@
     "db:stop": "supabase stop",
     "db:reset": "supabase db reset",
     "setup": "node scripts/setup-local.mjs",
+    "make-admin": "node scripts/make-admin.mjs",
     "validate": "npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {

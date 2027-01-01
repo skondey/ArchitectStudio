@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { ProjectActions } from "@/components/project-actions";
 import { AppHeader, PageHead, when } from "@/components/ui";
-import { db, requireUser } from "@/lib/supabase/server";
+import { currentProfile, db, requireUser } from "@/lib/supabase/server";
 
 export const metadata = { title: "Your projects" };
 export default async function Projects({ searchParams }: { searchParams: Promise<{ q?: string; show?: string }> }) {
@@ -10,7 +10,7 @@ export default async function Projects({ searchParams }: { searchParams: Promise
   let query = (await db()).from("projects").select("id,name,version,updated_at,owner_id,head,type:brief->>typeLabel,storeys:brief->storeys,confirmed:brief->confirmed").eq("status", archived ? "archived" : "active").order("updated_at", { ascending: false }).limit(200);
   if (q) query = query.ilike("name", `%${q.replace(/[\\%_]/g, "\\$&")}%`);
   const { data, error } = await query; if (error) throw new Error("Projects could not be loaded.");
-  return <><AppHeader /><main id="main" className="main">
+  return <><AppHeader admin={(await currentProfile())?.role === "admin"} /><main id="main" className="main">
     <div className="row"><PageHead title={archived ? "Archived projects" : "Your projects"} /><Link className="btn go push" href="/new">New project</Link></div>
     <form className="row" role="search"><label className="field" style={{ flex: "1 1 260px", maxWidth: 420 }}><span className="sr">Search by name</span><input name="q" type="search" placeholder="Search by name" defaultValue={q} /></label>{archived && <input type="hidden" name="show" value="archived" />}<button className="btn">Search</button><Link className="btn quiet" href={archived ? "/projects" : "/projects?show=archived"}>{archived ? "Show active projects" : "Show archived projects"}</Link></form>
     {data.length ? <ul className="grid plain">{data.map((p) => <li key={p.id} className="card col">

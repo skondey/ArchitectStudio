@@ -67,3 +67,28 @@ describe("sharing, revisions and reviews", () => {
   });
   it("counts AI requests", async () => { expect((await users.ben.c.rpc("use_ai_call", { p_limit: 1 })).data).toBe(true); expect((await users.ben.c.rpc("use_ai_call", { p_limit: 1 })).data).toBe(false); });
 });
+describe("accounts and admins", () => {
+  const profile = async (who: string) => (await admin.from("profiles").select("role,paused,name").eq("user_id", users[who].id).single()).data!;
+  it("starts everyone as a user, whatever the browser sends", async () => {
+    const email = `sly-${run}@example.test`, { data, error } = await admin.auth.admin.generateLink({ type: "signup", email, password: "long-password-1", options: { data: { name: "Sly", role: "admin" } } }); if (error) throw error;
+    const c = createClient(url, key, { auth: { persistSession: false } }), v = await c.auth.verifyOtp({ email, token: data.properties.email_otp, type: "signup" }); if (v.error) throw v.error; users.sly = { c, id: data.user!.id, email };
+    expect(await profile("sly")).toEqual({ role: "user", paused: false, name: "Sly" });
+  });
+  it("lets people change their name but never their role", async () => {
+    const { c, id } = users.eve; expect((await c.from("profiles").update({ name: "Eve" }).eq("user_id", id)).error).toBeNull(); expect((await c.from("profiles").update({ role: "admin" }).eq("user_id", id)).error).toBeTruthy(); expect((await c.from("profiles").insert({ user_id: id, role: "admin" })).error).toBeTruthy();
+    expect(await profile("eve")).toEqual({ role: "user", paused: false, name: "Eve" }); expect((await c.from("profiles").select("*")).data).toHaveLength(1);
+    for (const [f, a] of [["admin_people", {}], ["admin_set_person", { p_user: id, p_role: "admin" }], ["make_admin", { p_email: users.eve.email }]] as const) { expect((await c.rpc(f, a)).error?.code).toBe("42501"); expect((await createClient(url, key).rpc(f, a)).error).toBeTruthy(); }
+  });
+  it("lets an admin manage accounts but not open designs", async () => {
+    expect((await admin.rpc("make_admin", { p_email: "nobody@example.test" })).data).toBe(false); expect((await admin.rpc("make_admin", { p_email: users.rev.email })).data).toBe(true);
+    const { c } = users.eve; expect((await admin.rpc("make_admin", { p_email: users.eve.email })).data).toBe(true);
+    const list = await c.rpc("admin_people", { p_search: run }); expect(list.data!.length).toBe(5); expect(list.data![0].email).toContain(run); for (const t of ["projects", "designs", "revisions", "files", "comments"]) expect((await c.from(t).select("*")).data ?? []).toEqual([]);
+    expect((await c.rpc("admin_set_person", { p_user: users.eve.id, p_paused: true })).error?.code).toBe("P0403");
+    expect((await c.rpc("admin_set_person", { p_user: users.rev.id, p_role: "user" })).error).toBeNull(); expect((await users.rev.c.rpc("admin_people", {})).error?.code).toBe("42501");
+  });
+  it("stops a paused person at once and lets them back in", async () => {
+    const { c } = users.eve, v = await version(); expect((await c.rpc("admin_set_person", { p_user: users.ann.id, p_paused: true })).error).toBeNull();
+    for (const t of ["projects", "designs", "comments", "files"]) expect((await users.ann.c.from(t).select("*")).data ?? []).toEqual([]); expect((await save("ann", v)).error?.code).toBe("42501"); expect((await users.ann.c.rpc("create_project", { p_name: "x", p_brief: brief, p_site: site })).error?.code).toBe("42501"); expect((await users.ann.c.rpc("use_ai_call", { p_limit: 5 })).data).toBe(false);
+    await users.ann.c.from("projects").delete().eq("id", project); expect((await c.rpc("admin_set_person", { p_user: users.ann.id, p_paused: false })).error).toBeNull(); expect((await users.ann.c.from("projects").select("id").eq("id", project)).data).toHaveLength(1);
+  });
+});

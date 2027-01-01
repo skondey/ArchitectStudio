@@ -2,9 +2,11 @@
 // with these shapes, then shown on screen as SVG or written to PDF as vectors.
 export type Tone = "ink" | "muted" | "faint" | "paper" | "floor" | "wet" | "shared" | "glass" | "wall" | "wallAlt" | "roof" | "ground" | "green" | "parking" | "terrace" | "timber" | "shade" | "furniture" | "frame" | "sky" | "glassDeep" | "leaf" | "trunk" | "plinth" | "tile" | "pipeCold" | "pipeHot" | "drain" | "power" | "light" | "footing" | "soil" | "accent" | "none";
 export type Shape =
-  | { t: "rect"; x: number; y: number; w: number; h: number; fill: Tone; stroke?: Tone; sw?: number; dash?: boolean; id?: string; /** Drawn on top, but clicks go to what is under it. */ through?: boolean }
+  | { t: "rect"; x: number; y: number; w: number; h: number; fill: Tone; /** A real colour, used instead of the tone. */ paint?: string; stroke?: Tone; sw?: number; dash?: boolean; id?: string; /** Drawn on top, but clicks go to what is under it. */ through?: boolean }
   | { t: "line"; x1: number; y1: number; x2: number; y2: number; stroke: Tone; sw: number; dash?: boolean; id?: string }
-  | { t: "poly"; pts: [number, number][]; fill: Tone; stroke?: Tone; sw?: number }
+  | { t: "poly"; pts: [number, number][]; fill: Tone; paint?: string; stroke?: Tone; sw?: number }
+  /** Many small marks drawn as one, such as brick joints or stones in concrete. */
+  | { t: "path"; lines: [number, number][][]; closed?: boolean; paint?: string; ink?: string; sw: number }
   | { t: "arc"; cx: number; cy: number; r: number; from: number; to: number; stroke: Tone; sw: number }
   | { t: "text"; x: number; y: number; text: string; size: number; tone?: Tone; anchor?: "start" | "middle" | "end"; bold?: boolean; rotate?: boolean };
 

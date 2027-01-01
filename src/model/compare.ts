@@ -1,11 +1,15 @@
 // Lists what changed between two saved designs, using permanent object ids.
 import { area, indexModel, openingSegment, segmentLength } from "./geometry";
+import { STYLES } from "./catalog";
 import type { BuildingModel } from "./schema";
 export function compareModels(a: BuildingModel, b: BuildingModel): string[] {
   const out: string[] = [], A = indexModel(a), B = indexModel(b);
   const floors = (m: BuildingModel) => m.levels.filter((l) => l.index >= 0).length;
   if (floors(a) !== floors(b)) out.push(`Floors above ground: ${floors(a)} → ${floors(b)}`);
   if (a.roof !== b.roof) out.push(`Roof: ${a.roof} → ${b.roof}`);
+  if (a.style !== b.style) out.push(`Style: ${a.style ? STYLES[a.style].name : "none"} → ${b.style ? STYLES[b.style].name : "none"}`);
+  if (JSON.stringify(a.outsideFinish) !== JSON.stringify(b.outsideFinish)) out.push("Outside finishes changed");
+  if (JSON.stringify(a.furniture) !== JSON.stringify(b.furniture)) out.push(`Furniture changed: ${a.furniture.length} → ${b.furniture.length} chosen pieces`);
   if (a.layout !== b.layout) out.push(`Layout: ${a.layout} → ${b.layout}`);
   for (const l of b.levels) { const o = A.levels.get(l.id); if (o && Math.abs(o.height - l.height) > 0.004) out.push(`${l.name} height: ${o.height.toFixed(2)} → ${l.height.toFixed(2)} m`); }
   for (const r of b.rooms) {
