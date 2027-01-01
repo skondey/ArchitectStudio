@@ -1,80 +1,137 @@
 "use client";
-// Step 5: the design studio. Every change is previewed from the same model
-// code the server uses, and saved only when the user applies it.
+// Step 5: the design studio. Simple mode previews each change before it is
+// saved. Architect mode is a full editor: drag, type, add and remove in the
+// plan, the elevations and 3D. Both use the same edit commands as the server.
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
-import { applyEdits, askEdit, saveRevision, stepDesign, type Result } from "@/lib/actions";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { askEdit, saveRevision, type Result } from "@/lib/actions";
 import { runChecks } from "@/checks/run";
 import { elevation, FACE_NAMES, floorPlan, roofPlan, section, sitePlan } from "@/drawings/drawings";
-import { applyEdit, canResize, EditError, roomLength, type Edit } from "@/model/edit";
-import { area, indexModel, openingSegment, segmentLength, type Face } from "@/model/geometry";
+import { defaultCut } from "@/drawings/section";
+import { CATALOG, type ItemKind } from "@/model/catalog";
+import { canResize, EditError, roomLength, type Edit } from "@/model/edit";
+import { itemsOn } from "@/model/furniture";
+import { area, hostWall, indexModel, isHorizontal, openingSegment, segmentLength, type Face } from "@/model/geometry";
 import { SPACE_CATEGORIES, type Brief, type BuildingModel, type Site } from "@/model/schema";
 import { firePlan, structurePlan, ventilationPlan } from "@/drawings/discipline";
 import { foundationPlan, soilProfile } from "@/drawings/ground";
 import { electricalPlan, plumbingPlan } from "@/drawings/mep";
 import { unitsFor } from "@/model/regions";
+import { lengthText, parseLength } from "@/model/units";
 import { VIEW_IDS, VIEW_NAMES, type ViewId } from "@/drawings/views";
+import { AddPanel } from "./add-panel";
+import { Coach, MetricsBar } from "./coach-panel";
+import { ElevationEditor } from "./elevation-editor";
+import { Inspector, Outside } from "./inspector";
+import { PlanEditor, type AskSize, type Tool } from "./plan-editor";
+import { ITEM_MIME, stillThere, type Selection } from "./selection";
+import { StyleBoard } from "./style-board";
+import { tryEdits, useDesign, type Note } from "./use-design";
 import { useArchitectMode } from "./use-mode";
 import { usePlanDrag, WALL_PREFIX } from "./use-plan-drag";
 import { DrawingView } from "./ui";
 
 const View3D = dynamic(() => import("./view3d"), { ssr: false, loading: () => <p className="muted" role="status">Loading 3D…</p> });
-type View = ViewId;
+type View = ViewId | "styles";
 interface Preview { edits: Edit[]; model: BuildingModel; changes: string[]; warnings: string[] }
+const FACES4: string[] = ["N", "S", "E", "W"], STEPS = [0.01, 0.05, 0.1, 0.25, 0.5];
 
 export function Studio({ id, version, initial, brief, site, canEdit, undo, redo, demo, briefChanged }: { id: string; version: number; initial: BuildingModel; brief: Brief; site: Site; canEdit: boolean; undo: boolean; redo: boolean; demo: boolean; briefChanged: boolean }) {
-  const [s, setS] = useState({ model: initial, version, undo, redo }), [view, setView] = useState<View>("plan"), [pro, setPro] = useArchitectMode(), [levelId, setLevel] = useState(initial.levels.find((l) => l.index === 0)!.id), [roomId, setRoom] = useState<string | null>(null);
-  const [preview, setPreview] = useState<Preview | null>(null), [note, setNote] = useState<{ bad: boolean; text: string } | null>(null), [ask, setAsk] = useState(""), [zoom, setZoom] = useState(1), [busy, start] = useTransition();
-  const m = preview?.model ?? s.model, ix = useMemo(() => indexModel(m), [m]);
-  const levels = [...m.levels].sort((a, b) => b.index - a.index), level = ix.levels.get(levelId) ?? levels.find((l) => l.index === 0)!, room = roomId ? ix.rooms.get(roomId) : undefined;
-  const units = unitsFor(site.country), drawing = useMemo(() => { const floorId = m.levels.some((l) => l.id === levelId) ? levelId : m.levels.find((l) => l.index === 0)!.id; return view === "3d" ? null : view === "plan" ? floorPlan(m, floorId, roomId ?? undefined, units) : view === "section" ? section(m, units) : view === "roof" ? roofPlan(m, units) : view === "site" ? sitePlan(m, site) : view === "foundation" ? foundationPlan(m, site) : view === "soil" ? soilProfile(m, site) : view === "plumbing" ? plumbingPlan(m, site, floorId) : view === "electrical" ? electricalPlan(m, site, floorId) : view === "structure" ? structurePlan(m, site, floorId) : view === "fire" ? firePlan(m, site, floorId) : view === "ventilation" ? ventilationPlan(m, site, floorId) : elevation(m, view, units); }, [m, view, levelId, roomId, site, units]);
+  const [note, setNote] = useState<Note | null>(null), d = useDesign(id, { model: initial, version, undo, redo }, setNote), { commit, step } = d, [view, setView] = useState<View>("plan"), [pro, setPro] = useArchitectMode(), [levelId, setLevel] = useState(initial.levels.find((l) => l.index === 0)!.id), [picked, setSel] = useState<Selection>(null);
+  const [preview, setPreview] = useState<Preview | null>(null), [ask, setAsk] = useState(""), [zoom, setZoom] = useState(1), [busy, start] = useTransition(), [tool, setTool] = useState<Tool>(null), [snapTo, setSnap] = useState(0.05), [grid, setGrid] = useState(false), [tab, setTab] = useState<"rooms" | "add" | "look">("rooms"), [size, setSize] = useState<AskSize | null>(null), [cut, setCut] = useState<number | null>(null);
+  const m = preview?.model ?? d.model, ix = useMemo(() => indexModel(m), [m]), sel = useMemo(() => stillThere(m, picked), [m, picked]), units = unitsFor(site.country);
+  const levels = [...m.levels].sort((a, b) => b.index - a.index), level = ix.levels.get(levelId) ?? levels.find((l) => l.index === 0)!, floorId = useMemo(() => (m.levels.some((l) => l.id === levelId) ? levelId : m.levels.find((l) => l.index === 0)!.id), [m, levelId]), roomId = sel?.startsWith("room:") ? sel.slice(5) : null, room = roomId ? ix.rooms.get(roomId) : undefined;
+  const editing = canEdit && !preview && pro && (view === "plan" || view === "3d" || FACES4.includes(view)), autoCut = useMemo(() => defaultCut(m), [m]), cutAt = cut ?? autoCut, setRoom = useCallback((r: string | null) => setSel(r ? `room:${r}` : null), []);
+  const drawing = useMemo(() => { switch (view) { case "3d": case "styles": return null; case "plan": return floorPlan(m, floorId, pro ? undefined : roomId ?? undefined, units, pro); case "section": return section(m, units, site, cutAt); case "roof": return roofPlan(m, units); case "site": return sitePlan(m, site); case "foundation": return foundationPlan(m, site); case "soil": return soilProfile(m, site); case "plumbing": return plumbingPlan(m, site, floorId); case "electrical": return electricalPlan(m, site, floorId); case "structure": return structurePlan(m, site, floorId); case "fire": return firePlan(m, site, floorId); case "ventilation": return ventilationPlan(m, site, floorId); default: return elevation(m, view, units); } }, [m, view, floorId, roomId, site, units, pro, cutAt]);
   const failed = useMemo(() => runChecks(m, brief, site).checks.filter((c) => c.status === "fail"), [m, brief, site]);
 
   /** Tries edits on a copy. Later edits build on a preview that is still open. */
-  const propose = (edits: Edit[], fresh = false) => {
+  const propose = useCallback((edits: Edit[], fresh = false) => {
     setNote(null);
-    try {
-      const all = fresh ? edits : [...(preview?.edits ?? []), ...edits]; let model = s.model; const changes: string[] = [], warnings: string[] = [];
-      for (const e of all) { const r = applyEdit(model, e); model = r.model; changes.push(...r.changes); warnings.push(...r.warnings); }
-      setPreview({ edits: all, model, changes, warnings: [...new Set(warnings)] });
-    } catch (e) { if (e instanceof EditError) setNote({ bad: true, text: e.message }); else throw e; }
-  };
-  const dragging = canEdit && view === "plan" && !busy;
+    try { const all = fresh ? edits : [...(preview?.edits ?? []), ...edits], r = tryEdits(d.model, all); setPreview({ edits: all, ...r }); }
+    catch (e) { if (e instanceof EditError) setNote({ bad: true, text: e.message }); else throw e; }
+  }, [preview, d.model]);
+  /** Architect mode saves each change at once. Simple mode shows a preview first. */
+  const change = useCallback((edits: Edit[]) => { if (!canEdit) return; if (!pro || preview) { propose(edits); return; } if (!commit(edits)) return;
+    // A new piece, door or window is picked straight away, ready to move or size.
+    const e = edits.at(-1)!; if (e.type === "addItem" || e.type === "addOpening") { const n = tryEdits(d.model, edits).model; setSel(e.type === "addItem" ? `item:${n.furniture.at(-1)!.id}` : `open:${n.openings.find((o) => !d.model.openings.some((q) => q.id === o.id))?.id}`); } }, [canEdit, pro, preview, commit, propose, d.model]);
+  const dragging = canEdit && !pro && view === "plan" && !busy;
   const [dragShapes, canvasRef, canvasHandlers] = usePlanDrag({ enabled: dragging, m, ix, levelId: level.id, selected: roomId, onSelect: setRoom, propose });
   const shown = useMemo(() => (drawing && view === "plan" && dragShapes.length ? { ...drawing, shapes: [...drawing.shapes, ...dragShapes] } : drawing), [drawing, view, dragShapes]);
-  const run = <T,>(fn: () => Promise<Result<T>>, then: (d: T) => void) => start(async () => { setNote(null); const r = await fn().catch(() => null); if (!r) setNote({ bad: true, text: "No connection. Nothing was changed. Please try again." }); else if (r.ok) then(r.data); else setNote({ bad: true, text: r.message }); });
-  const apply = () => preview && run(() => applyEdits(id, s.version, preview.edits), (d) => { setS({ model: d.model, version: d.version, undo: true, redo: false }); setPreview(null); setNote({ bad: false, text: "Saved. All drawings and schedules now show this change." }); });
-  const step = (n: 1 | -1) => run(() => stepDesign(id, s.version, n), (d) => { setS({ model: d.model, version: d.version, undo: d.canUndo, redo: d.canRedo }); setNote({ bad: false, text: n < 0 ? "Undone and saved." : "Redone and saved." }); });
-  const request = () => run(() => askEdit(id, ask, level.id), (d) => { if (d.edits.length) { propose(d.edits, true); setAsk(""); } if (d.view) setView(d.view); setNote({ bad: !d.edits.length && !d.view, text: d.reply }); });
+  const run = <T,>(fn: () => Promise<Result<T>>, then: (r: T) => void) => start(async () => { setNote(null); const r = await fn().catch(() => null); if (!r) setNote({ bad: true, text: "No connection. Nothing was changed. Please try again." }); else if (r.ok) then(r.data); else setNote({ bad: true, text: r.message }); });
+  const apply = () => { if (preview && commit(preview.edits, "Saved. All drawings and schedules now show this change.")) setPreview(null); };
+  const request = () => run(() => askEdit(id, ask, level.id), (r) => { if (r.edits.length) { propose(r.edits, true); setAsk(""); } if (r.view) setView(r.view); setNote({ bad: !r.edits.length && !r.view, text: r.reply }); });
+  const pickTool = (t: Tool) => { setTool(t); if (t && view !== "plan" && !(FACES4.includes(view) && (t === "door" || t === "window")) && !(view === "3d" && typeof t === "object")) setView("plan"); };
 
-  return <div className="studio">
+  // Keyboard: undo, redo, delete, turn, nudge and escape.
+  useEffect(() => {
+    if (!pro || !canEdit) return;
+    const key = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest?.("input, textarea, select, dialog, [contenteditable]")) return; const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      if (ctrl && k === "z") { e.preventDefault(); if (e.shiftKey ? d.redo : d.undo) step(e.shiftKey ? 1 : -1); return; } if (ctrl && k === "y") { e.preventDefault(); if (d.redo) step(1); return; } if (ctrl || e.altKey) return;
+      if (e.key === "Escape") { if (tool) setTool(null); else setSel(null); return; } if (!sel || preview) return; const [kind, a, b] = sel.split(":"), item = kind === "item" ? itemsOn(m, ix, level).find((i) => i.id === a) : undefined;
+      if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (kind === "item") commit([{ type: "removeItem", itemId: a }]); else if (kind === "open") commit([{ type: "removeOpening", openingId: a }]); else if (kind === "room") commit([{ type: "removeRoom", roomId: a }]); return; }
+      if (k === "r" && item) { commit([{ type: "setItem", itemId: a, rot: ((item.rot + 90) % 360) as 0 }]); return; }
+      const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0, dy = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0; if (!dx && !dy) return; const by = snapTo * (e.shiftKey ? 5 : 1);
+      if (item) { e.preventDefault(); commit([{ type: "setItem", itemId: a, x: item.x + dx * by, y: item.y + dy * by }]); }
+      else if (kind === "open") { const o = m.openings.find((q) => q.id === a), w = o && hostWall(m, ix, o); if (o && w) { const n = isHorizontal(w) ? dx : dy; if (n) { e.preventDefault(); commit([{ type: "setOpening", openingId: a, at: Math.min(1, Math.max(0, o.at + (n * by) / segmentLength(w))) }]); } } }
+      else if (kind === "wall") { e.preventDefault(); commit([{ type: "shiftWall", roomId: a, otherId: b, by: (dx || dy) * by }]); }
+    };
+    window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
+  }, [pro, canEdit, d.undo, d.redo, step, commit, sel, preview, m, ix, level, tool, snapTo]);
+
+  const dropItem = (e: React.DragEvent) => {
+    const kind = e.dataTransfer.getData(ITEM_MIME) as ItemKind, svg = (e.currentTarget as HTMLElement).querySelector("svg.drawing") as SVGSVGElement | null, ctm = svg?.getScreenCTM(); if (!(kind in CATALOG) || !ctm) return; e.preventDefault();
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse()), r = ix.byLevel.get(level.id)!.find((q) => p.x >= q.x && p.x <= q.x + q.w && p.y >= q.y && p.y <= q.y + q.d); if (!r) { setNote({ bad: true, text: "Drop furniture inside a room." }); return; } change([{ type: "addItem", roomId: r.id, kind, x: p.x, y: p.y }]);
+  };
+  const conceptSheet = ["foundation", "soil", "plumbing", "electrical", "section", "structure"].includes(view);
+  const title = (v: ViewId) => (pro ? VIEW_NAMES[v].technical : VIEW_NAMES[v].plain);
+  const help = view === "styles" ? "The same plan in five styles. Pick one, then change any finish." : view === "3d" ? (editing ? "Click anything to select it. Drag furniture to move it. Select a door, window or outside wall, then drag it." : "Press Look inside to lift the roof off, then choose a floor on the left.") : editing && view === "plan" ? "Drag rooms, walls, doors, windows and furniture. Click a blue size to type a new one. Arrow keys nudge, R turns, Delete removes, Ctrl+Z undoes." : editing ? "Drag doors and windows, floor lines and the roof top. Click a blue size to type a new one." : dragging ? "Drag a room to move it beside another room. Select a room, then drag a blue handle on its wall to resize it." : "";
+
+  return <div className={`studio${pro ? " pro" : ""}`}>
     <aside className="card col" aria-label="Floors and rooms">
-      <label className="field"><span>Floor</span><select value={level.id} onChange={(e) => { setLevel(e.target.value); setRoom(null); }}>{levels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
-      <h2 style={{ fontSize: 16 }}>Rooms</h2>
-      <div className="rooms">{ix.byLevel.get(level.id)!.map((r) => <button key={r.id} aria-pressed={r.id === roomId} onClick={() => { setRoom(r.id); if (view !== "plan") setView("plan"); }}><span>{r.name}</span><span className="small">{area(r).toFixed(1)} m²</span></button>)}</div>
-      {canEdit && <AddRoom key={level.id} busy={busy} onAdd={(name, category, size) => propose([{ type: "addRoom", levelId: level.id, name, category, area: size }])} />}
+      <label className="field"><span>Floor</span><select value={level.id} onChange={(e) => { setLevel(e.target.value); setSel(null); }}>{levels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+      {pro && canEdit && <div className="tabs" role="group" aria-label="Panel">{([["rooms", "Rooms"], ["add", "Add"], ["look", "Style"]] as const).map(([k, t]) => <button key={k} type="button" className="btn slim" aria-pressed={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div>}
+      {pro && canEdit && tab === "add" ? <AddPanel tool={tool} setTool={pickTool} room={room} level={level} commit={change} /> : pro && canEdit && tab === "look" ? <div className="col"><button type="button" className="btn" onClick={() => setView("styles")}>Compare five styles</button><Outside m={m} commit={change} /></div> : <><h2 style={{ fontSize: 16 }}>Rooms</h2>
+        <div className="rooms">{ix.byLevel.get(level.id)!.map((r) => <button key={r.id} aria-pressed={r.id === roomId} onClick={() => { setRoom(r.id); if (view !== "plan" && view !== "3d") setView("plan"); }}><span>{r.name}</span><span className="small">{area(r).toFixed(1)} m²</span></button>)}</div>
+        {canEdit && !pro && <AddRoom key={level.id} busy={busy} onAdd={(name, category, size) => propose([{ type: "addRoom", levelId: level.id, name, category, area: size }])} />}</>}
     </aside>
     <main id="main" className="col mid"><h1 className="sr">Refine design</h1>
-      <div className="row" style={{ gap: 6 }} role="group" aria-label="Views">{VIEW_IDS.filter((v) => pro || !VIEW_NAMES[v].extra).map((v) => <button key={v} className="btn" style={{ padding: "0 12px" }} aria-pressed={view === v} onClick={() => setView(v)}>{pro ? VIEW_NAMES[v].technical : VIEW_NAMES[v].plain}</button>)}
-        {!pro && <label className="field" style={{ minWidth: 190 }}><span className="sr">More drawings</span><select value={VIEW_NAMES[view].extra ? view : ""} onChange={(e) => e.target.value && setView(e.target.value as View)}><option value="">More drawings</option>{VIEW_IDS.filter((v) => VIEW_NAMES[v].extra).map((v) => <option key={v} value={v}>{VIEW_NAMES[v].plain}</option>)}</select></label>}
-        <button type="button" className="btn push" aria-pressed={pro} onClick={() => setPro(!pro)} title="Architect mode shows every drawing, size and setting">Architect mode</button></div>
-      <div className="row"><button className="btn" disabled={busy || !s.undo || !canEdit || !!preview} onClick={() => step(-1)}>Undo</button><button className="btn" disabled={busy || !s.redo || !canEdit || !!preview} onClick={() => step(1)}>Redo</button>
+      <div className="row" style={{ gap: 6 }} role="group" aria-label="Views">{VIEW_IDS.filter((v) => pro || !VIEW_NAMES[v].extra).map((v) => <button key={v} className={`btn${pro ? " slim" : ""}`} style={{ padding: "0 12px" }} aria-pressed={view === v} onClick={() => { setView(v); setNote(null); if (tool && v !== "plan") setTool(null); }}>{title(v)}</button>)}
+        <button type="button" className={`btn${pro ? " slim" : ""}`} aria-pressed={view === "styles"} onClick={() => setView("styles")}>Styles</button>
+        {!pro && <label className="field" style={{ minWidth: 190 }}><span className="sr">More drawings</span><select value={view !== "styles" && VIEW_NAMES[view].extra ? view : ""} onChange={(e) => e.target.value && setView(e.target.value as View)}><option value="">More drawings</option>{VIEW_IDS.filter((v) => VIEW_NAMES[v].extra).map((v) => <option key={v} value={v}>{VIEW_NAMES[v].plain}</option>)}</select></label>}
+        <button type="button" className="btn push" aria-pressed={pro} onClick={() => { setPro(!pro); setTool(null); }} title="Architect mode shows every drawing, size and setting">Architect mode</button></div>
+      <div className="row"><button className="btn" disabled={busy || d.stepping || !d.undo || !canEdit || !!preview} onClick={() => step(-1)}>Undo</button><button className="btn" disabled={busy || d.stepping || !d.redo || !canEdit || !!preview} onClick={() => step(1)}>Redo</button>
         {view !== "3d" && drawing && <><button className="btn" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(Math.max(1, zoom / 1.5))}>−</button><button className="btn" aria-label="Zoom in" disabled={zoom > 7} onClick={() => setZoom(zoom * 1.5)}>+</button></>}
+        {editing && view !== "3d" && <><label className="row" style={{ gap: 6 }}><span className="small">Snap</span><select className="mini" value={snapTo} onChange={(e) => setSnap(Number(e.target.value))}>{STEPS.map((s) => <option key={s} value={s}>{s.toFixed(2)} m</option>)}</select></label>{view === "plan" && <button type="button" className="btn" aria-pressed={grid} onClick={() => setGrid(!grid)}>Grid</button>}</>}
+        {tool && <button type="button" className="btn" onClick={() => setTool(null)}>Stop adding {typeof tool === "object" ? CATALOG[tool.item].name.toLowerCase() : tool}</button>}
+        {pro && canEdit && <span className="small muted" role="status">{d.waiting ? "Saving…" : "All changes saved"}</span>}
         <span className="push small">{failed.length ? <Link href={`/p/${id}/engineering`}><span className="chip fail">{failed.length} {failed.length > 1 ? "checks fail" : "check fails"}</span></Link> : <span className="muted">Not reviewed by a professional</span>}</span></div>
-      <div role="status">{note && <p className={`note ${note.bad ? "bad" : "good"}`}>{note.text}</p>}</div>
-      {preview && <section className="note col tight" aria-label="Preview"><strong>Preview. Not saved yet.</strong><ul style={{ paddingLeft: 18 }}>{preview.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>{preview.warnings.map((w) => <p key={w}><strong>Check:</strong> {w}</p>)}<div className="row"><button className="btn go" disabled={busy} onClick={apply}>{busy ? "Saving…" : "Apply change"}</button><button className="btn" disabled={busy} onClick={() => { setPreview(null); setNote(null); }}>Cancel</button></div></section>}
+      <div role="status">{note && <p className={`note ${note.bad ? "bad" : note.check ? "warn" : "good"}`}>{note.text}</p>}</div>
+      {preview && <section className="note col tight" aria-label="Preview"><strong>Preview. Not saved yet.</strong><ul style={{ paddingLeft: 18 }}>{preview.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>{preview.warnings.map((w) => <p key={w}><strong>Check:</strong> {w}</p>)}<div className="row"><button className="btn go" disabled={busy} onClick={apply}>Apply change</button><button className="btn" disabled={busy} onClick={() => { setPreview(null); setNote(null); }}>Cancel</button></div></section>}
       {briefChanged && <p className="note warn">The brief changed after this design was made. <Link href={`/p/${id}/layouts`}>Compare new layouts</Link></p>}
-      {view === "3d" ? <View3D model={m} topIndex={level.index} label={`3D view of the building. Look inside shows ${level.name}. The room list and plans hold the same information.`} /> : drawing ? <div className={`canvas${dragging ? " drag" : ""}`} tabIndex={0} role="region" aria-label={drawing.title} style={{ maxHeight: "72vh" }} ref={canvasRef} {...canvasHandlers}><DrawingView d={shown ?? drawing} onPick={view === "plan" ? (rid) => { if (!rid.startsWith(WALL_PREFIX)) setRoom(rid); } : undefined} style={{ width: `${zoom * 100}%`, ...(zoom === 1 ? { maxHeight: "70vh" } : {}) }} /></div> : <div className="card col"><h2>Add the plot size to see the site</h2><p className="muted">The site sketch uses only sizes you give.</p><div><Link className="btn" href={`/p/${id}/site`}>Go to the site</Link></div></div>}
-      <p className="small muted">{view === "3d" ? "Press Look inside to lift the roof off, then choose a floor on the left." : (dragging ? "Drag a room to move it beside another room. Select a room, then drag a blue handle on its wall to resize it. " : "") + (["foundation", "soil", "plumbing", "electrical"].includes(view) ? "Concept layout for an engineer to review. Not for construction." : "Concept drawing in metres. Not for construction.")}{(view === "foundation" || view === "soil") && <> <Link href={`/p/${id}/site`}>Add ground data or a soil report</Link></>}</p>
+      {view === "styles" ? <StyleBoard m={m} units={units} canEdit={canEdit && !busy} onPick={(style) => change([{ type: "setStyle", style }])} /> : view === "3d" ? <View3D model={m} site={site} simple={!pro} topIndex={level.index} label={`3D view of the building. Look inside shows ${level.name}. The room list and plans hold the same information.`} selected={sel} onSelect={setSel} onEdit={editing ? change : undefined} />
+        : drawing ? <div className={`canvas${dragging ? " drag" : ""}`} tabIndex={0} role="region" aria-label={drawing.title} style={{ maxHeight: "72vh" }} ref={canvasRef} {...(dragging ? canvasHandlers : {})} onDragOver={(e) => { if (editing && view === "plan" && e.dataTransfer.types.includes(ITEM_MIME)) e.preventDefault(); }} onDrop={editing && view === "plan" ? dropItem : undefined}><DrawingView d={shown ?? drawing} onPick={view === "plan" && !editing ? (rid) => { if (!rid.startsWith(WALL_PREFIX)) setRoom(rid); } : undefined} style={{ width: `${zoom * 100}%`, ...(zoom === 1 ? { maxHeight: "70vh" } : {}) }}>{editing && view === "plan" ? <PlanEditor m={m} ix={ix} level={level} units={units} sel={sel} onSelect={setSel} commit={change} tool={tool} step={snapTo} grid={grid} ask={setSize} /> : editing ? <ElevationEditor m={m} ix={ix} face={view as Face} drawing={drawing} units={units} sel={sel} onSelect={setSel} commit={change} tool={tool} step={snapTo} ask={setSize} /> : null}</DrawingView></div>
+        : <div className="card col"><h2>Add the plot size to see the site</h2><p className="muted">The site sketch uses only sizes you give.</p><div><Link className="btn" href={`/p/${id}/site`}>Go to the site</Link></div></div>}
+      {view === "section" && <label className="slide"><span>Cut {lengthText(cutAt, units)} from the left side</span><input type="range" min={0.1} max={level.width - 0.1} step={0.05} value={cutAt} onChange={(e) => setCut(Number(e.target.value))} /></label>}
+      <p className="small muted">{help} {view !== "3d" && (conceptSheet ? "Concept layout for an engineer to review. Not for construction." : "Concept drawing. Not for construction.")}{(view === "foundation" || view === "soil" || view === "section") && <> <Link href={`/p/${id}/site`}>Add ground data or a soil report</Link></>}</p>
+      {pro && <MetricsBar m={m} site={site} units={units} id={id} />}
     </main>
     <aside className="col" aria-label="Details">
-      {canEdit && <form className="card col tight" onSubmit={(e) => { e.preventDefault(); request(); }}><div className="row"><h2>Ask for a change</h2>{demo && <span className="chip needs_input">Demo mode</span>}</div>{!pro && <div className="row" style={{ gap: 6 }}>{["Add an ensuite to the master bedroom", "Make the kitchen bigger", "Show me the plumbing", "Move the study next to the kitchen"].map((t) => <button key={t} type="button" className="btn quiet" style={{ minHeight: 32 }} onClick={() => setAsk(t)}>{t}</button>)}</div>}<label className="field"><span className="sr">What should change?</span><textarea style={{ minHeight: 76 }} value={ask} maxLength={4000} onChange={(e) => setAsk(e.target.value)} placeholder="Make the kitchen bigger" /></label><div><button className="btn go" disabled={busy || ask.trim().length < 2}>{busy ? "Working…" : "Preview change"}</button></div></form>}
-      {room ? <RoomPanel key={`${room.id}${roomLength(room)}${room.name}`} pro={pro} m={m} room={room} id={id} canEdit={canEdit && !busy} propose={propose} onRemove={() => { propose([{ type: "removeRoom", roomId: room.id }]); setRoom(null); }} /> : <div className="card"><p className="muted">Pick a room in the drawing or the list to see its details.</p></div>}
-      <BuildingPanel key={`${level.id}${level.height}`} pro={pro} m={m} levelId={level.id} canEdit={canEdit && !busy} propose={propose} />
-      {canEdit && <RevisionForm busy={busy || !!preview} onSave={(n) => run(() => saveRevision(id, s.version, n), (d) => setNote({ bad: false, text: `Revision ${d} saved. It will not change when you keep working.` }))} />}
+      {canEdit && <form className="card col tight" onSubmit={(e) => { e.preventDefault(); request(); }}><div className="row"><h2>Ask for a change</h2>{demo && <span className="chip needs_input">Demo mode</span>}</div>{!pro && <div className="row" style={{ gap: 6 }}>{["Add an ensuite to the master bedroom", "Make the kitchen bigger", "Show me the plumbing", "Move the study next to the kitchen"].map((t) => <button key={t} type="button" className="btn quiet" style={{ minHeight: 32 }} onClick={() => setAsk(t)}>{t}</button>)}</div>}<label className="field"><span className="sr">What should change?</span><textarea style={{ minHeight: 76 }} value={ask} maxLength={4000} onChange={(e) => setAsk(e.target.value)} placeholder={pro ? "Make it 14 m wide, Nordic style, with a sofa in the living room" : "Make the kitchen bigger"} /></label><div><button className="btn go" disabled={busy || ask.trim().length < 2}>{busy ? "Working…" : "Preview change"}</button></div></form>}
+      {pro ? <><Inspector m={m} ix={ix} level={level} units={units} sel={sel} onSelect={setSel} commit={change} id={id} canEdit={canEdit && !preview} /><Coach m={m} commit={change} onSelect={setSel} canEdit={canEdit && !preview} /></> : <>
+        {room ? <RoomPanel key={`${room.id}${roomLength(room)}${room.name}`} pro={pro} m={m} room={room} id={id} canEdit={canEdit && !busy} propose={propose} onRemove={() => { propose([{ type: "removeRoom", roomId: room.id }]); setRoom(null); }} /> : <div className="card"><p className="muted">Pick a room in the drawing or the list to see its details.</p></div>}
+        <BuildingPanel key={`${level.id}${level.height}`} pro={pro} m={m} levelId={level.id} canEdit={canEdit && !busy} propose={propose} /></>}
+      {canEdit && <RevisionForm busy={busy || !!preview || d.waiting > 0} onSave={(n) => run(() => saveRevision(id, d.version(), n), (r) => setNote({ bad: false, text: `Revision ${r} saved. It will not change when you keep working.` }))} />}
     </aside>
+    {size && <SizeBox key={`${size.label}${size.x}`} ask={size} units={units} onClose={() => setSize(null)} />}
   </div>;
+}
+/** A small box for typing a size, opened where the blue size was clicked. */
+function SizeBox({ ask, units, onClose }: { ask: AskSize; units: ReturnType<typeof unitsFor>; onClose: () => void }) {
+  const [text, setText] = useState(lengthText(ask.value, units)), v = parseLength(text, units);
+  return <form className="size-box" style={{ left: Math.max(8, Math.min(ask.x - 100, window.innerWidth - 228)), top: Math.max(8, Math.min(ask.y + 14, window.innerHeight - 130)) }} onSubmit={(e) => { e.preventDefault(); if (v === null) return; onClose(); if (Math.abs(v - ask.value) > 0.002) ask.run(v); }} onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}><label className="field"><span>{ask.label}</span><input autoFocus value={text} aria-invalid={v === null} onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} /></label><div className="row" style={{ gap: 6 }}><button className="btn slim go" disabled={v === null}>Set</button><button type="button" className="btn slim" onClick={onClose}>Cancel</button></div></form>;
 }
 
 type Propose = (edits: Edit[]) => void;

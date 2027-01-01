@@ -108,7 +108,7 @@ export async function chooseLayout(id: string, version: number, kind: string): P
   catch (e) { return fail(e instanceof Error ? e.message : "That layout could not be made."); }
 }
 export async function applyEdits(id: string, version: number, edits: unknown): Promise<Result<{ version: number; model: BuildingModel }>> {
-  const list = z.array(editSchema).min(1).max(20).safeParse(edits); if (!list.success) return fail("That change is not valid.");
+  const list = z.array(editSchema).min(1).max(60).safeParse(edits); if (!list.success) return fail("That change is not valid.");
   const { p, error } = await editable(id); if (error) return error;
   if (!p.model) return fail("Choose a layout first.");
   if (p.version !== version) return fail(CONFLICT, "conflict");

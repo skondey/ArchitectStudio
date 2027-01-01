@@ -1,7 +1,8 @@
 // Demo mode: reads common words and numbers without an AI service. It is
 // deliberately simple and the app always labels its results as demo mode.
+import { CATALOG, ITEM_KINDS, STYLE_IDS, STYLES } from "@/model/catalog";
 import { applyEdit, canResize, EditError, roomLength, type Edit } from "@/model/edit";
-import { area } from "@/model/geometry";
+import { area, FACES, outsideWall } from "@/model/geometry";
 import { VIEW_NAMES, VIEW_WORDS, type ViewId } from "@/drawings/views";
 import { sizeFor, standardFor } from "@/model/standards";
 import { briefSchema, LIMITS, type Brief, type BuildingModel, type Space } from "@/model/schema";
@@ -96,6 +97,24 @@ export function demoBrief(message: string, current: Brief | null, country = ""):
 export interface EditReply { edits: Edit[]; reply: string; view?: ViewId }
 const CATS: [RegExp, Edit & { type: "addRoom" } extends infer T ? T extends { category: infer C } ? C : never : never, number][] = [[/bed/i, "sleeping", 14], [/bath|toilet|wc|shower/i, "wet", 6], [/kitchen/i, "kitchen", 14], [/store|storage|closet|pantry/i, "storage", 6], [/class/i, "teaching", 55], [/consult|treat|ward/i, "care", 16], [/shop/i, "retail", 40], [/office|study|meeting/i, "work", 14], [/living|lounge/i, "living", 22]];
 
+const FLOOR_WORDS: [RegExp, string][] = [[/walnut/, "walnut"], [/ash|pale wood/, "ash"], [/oak|wood|timber/, "oak"], [/porcelain|white tile/, "porcelain"], [/slate/, "slate"], [/terracotta/, "terracotta"], [/marble/, "marble"], [/terrazzo/, "terrazzo"], [/concrete/, "concrete"], [/carpet/, "carpetgrey"], [/tile/, "porcelain"]];
+const SIDE_WORDS: [RegExp, "N" | "S" | "E" | "W"][] = [[/\b(back|rear|north)\b/, "N"], [/\b(right|east)\b/, "E"], [/\b(left|west)\b/, "W"], [/\b(front|south)\b/, "S"]];
+/** Requests about looks, sizes, finishes, furniture and openings. Returns true when it understood one. */
+function extra(t: string, m: BuildingModel, levelId: string, findRoom: (p: string) => { id: string } | null, edits: Edit[]): boolean {
+  const start = edits.length, style = STYLE_IDS.find((s) => t.includes(s) || t.includes(STYLES[s].name.toLowerCase())), place = /\b(?:in|inside|into|to|of|for) (?:the |my |our )?([a-z0-9’ -]+?)(?: with | to | and |[,.]|$)/.exec(t), room = place ? findRoom(place[1]) : null;
+  if (style && /style|look|make|turn|use|change/.test(t)) edits.push({ type: "setStyle", style });
+  const wide = /(\d+(?:\.\d+)?) ?(?:m|metres|meters) wide/.exec(t), deep = /(\d+(?:\.\d+)?) ?(?:m|metres|meters) deep/.exec(t);
+  if (/building|house|\bit\b|whole|clinic|school|office/.test(t) && !room && (wide || deep)) edits.push({ type: "resizeBuilding", ...(wide ? { width: Number(wide[1]) } : {}), ...(deep ? { depth: Number(deep[1]) } : {}) });
+  const shape = /\b([lut])[ -]?shaped?\b/.exec(t); if (shape) edits.push({ type: "setShape", shape: shape[1].toUpperCase() as "L", side: /back|rear/.test(t) ? "N" : "S", depth: 2 });
+  if (/floor(ing)?s?\b/.test(t) && !/add|remove|another|storey/.test(t)) { const f = FLOOR_WORDS.find(([re]) => re.test(t)), any = room ?? m.rooms.find((r) => r.levelId === levelId && r.role === "room"); if (f && any) edits.push({ type: "setFinish", roomId: any.id, surface: "floor", finish: f[1] as "oak", scope: room ? "room" : "building" }); }
+  if (room && /\b(add|put|place)\b/.test(t)) {
+    if (/\bwindow/.test(t)) edits.push(...sides(m, room.id, t).map((f): Edit => ({ type: "addOpening", roomId: room.id, other: `out:${f}`, kind: "window" })).slice(0, 1));
+    else { const said = /\b(?:add|put|place) (?:an? |the )?([a-z -]+?) (?:in|inside|into|to)\b/.exec(t)?.[1].trim(), kind = said && ITEM_KINDS.find((k) => k === said.replace(/ /g, "") || CATALOG[k].name.toLowerCase() === said) || said && ITEM_KINDS.find((k) => CATALOG[k].name.toLowerCase().includes(said)); if (kind) edits.push({ type: "addItem", roomId: room.id, kind }); }
+  }
+  if (room && /\bfurnish/.test(t)) edits.push({ type: "furnishRoom", roomId: room.id, mode: "suggest" });
+  return edits.length > start;
+}
+function sides(m: BuildingModel, roomId: string, t: string) { const r = m.rooms.find((x) => x.id === roomId)!, l = m.levels.find((x) => x.id === r.levelId)!, said = SIDE_WORDS.find(([re]) => re.test(t))?.[1], free = FACES.filter((f) => outsideWall(r, l, f)); return said && free.includes(said) ? [said] : free; }
 export function demoEdits(message: string, m: BuildingModel, levelId: string): EditReply {
   const t = message.toLowerCase(), edits: Edit[] = [];
   // "Show me the plumbing" changes what is on screen and nothing in the design.
@@ -113,12 +132,15 @@ export function demoEdits(message: string, m: BuildingModel, levelId: string): E
     for (const list of [here, pool]) { const whole = list.filter((r) => r.name.toLowerCase().includes(key)); if (whole.length) return big(whole); const some = list.filter((r) => has(r, (w) => r.name.toLowerCase().includes(w.replace(/s$/, "")))); if (some.length) return big(some); }
     return null;
   };
-  const nest = /\badd (?:an? |another |one more )?([a-z’ -]+?) (?:in|inside|into|within|to) (?:the |my |our )?([a-z0-9’ -]+?)(?: with | of |[,.]|$)/.exec(t), mover = /\b(?:move|put|place|shift) (?:the |my |our )?([a-z0-9’ -]+?) (next to|beside|near|before|after|by) (?:the |my |our )?([a-z0-9’ -]+?)(?:[,.]|$)/.exec(t);
+  const nest0 = /\badd (?:an? |another |one more )?([a-z’ -]+?) (?:in|inside|into|within|to) (?:the |my |our )?([a-z0-9’ -]+?)(?: with | of |[,.]|$)/.exec(t), mover = /\b(?:move|put|place|shift) (?:the |my |our )?([a-z0-9’ -]+?) (next to|beside|near|before|after|by) (?:the |my |our )?([a-z0-9’ -]+?)(?:[,.]|$)/.exec(t);
+  // A sofa or a window is not a room to carve out.
+  const nest = nest0 && !/window|door/.test(nest0[1]) && !ITEM_KINDS.some((k) => k === nest0[1].replace(/ /g, "") || CATALOG[k].name.toLowerCase().includes(nest0[1].trim())) ? nest0 : null;
   const inner = nest ? findRoom(nest[2]) : null, mover1 = mover ? findRoom(mover[1]) : null, mover2 = mover ? findRoom(mover[3]) : null;
   if (nest && inner && !m.levels.some((l) => nest[2].includes(l.name.toLowerCase()))) {
     const name = nest[1].trim().slice(0, 40), size = /(\d+(?:\.\d+)?) ?(?:m2|m²|sq)/.exec(t);
     edits.push({ type: "addRoomInside", hostId: inner.id, name: name[0].toUpperCase() + name.slice(1), ...(standardFor(name) ? {} : { category: "flexible" as const }), area: sizeFor(name, size ? Number(size[1]) : null) });
-  } else if (mover && mover1 && mover2 && mover1.id !== mover2.id) edits.push({ type: "moveRoom", roomId: mover1.id, nearId: mover2.id, after: mover[2] !== "before" });
+  } else if (extra(t, m, level.id, findRoom, edits)) { /* style, size, finishes, furniture or openings */ }
+  else if (mover && mover1 && mover2 && mover1.id !== mover2.id) edits.push({ type: "moveRoom", roomId: mover1.id, nearId: mover2.id, after: mover[2] !== "before" });
   else if (/add (another |a |one more )?(floor|storey|level)/.test(t)) edits.push({ type: "addFloor" });
   else if (/(remove|delete) (the )?(top|last|upper) (floor|storey)/.test(t)) edits.push({ type: "removeFloor" });
   else if (/roof/.test(t) && /flat|gable|pitched|hip/.test(t)) edits.push({ type: "setRoof", roof: /flat/.test(t) ? "flat" : /hip/.test(t) ? "hip" : "gable" });
@@ -138,7 +160,7 @@ export function demoEdits(message: string, m: BuildingModel, levelId: string): E
       return { edits: [e], reply: part === 1 ? "Here is a preview. Nothing changes until you apply it." : "There is only space for a smaller change here. For more, change the room size in the brief and choose a new layout." };
     }
   }
-  if (!edits.length) return { edits: [], reply: "Demo mode did not understand that. Try “make the kitchen bigger”, “add a study”, “rename Bedroom 1 to Guest room” or “add another floor”." };
-  try { applyEdit(m, edits[0]); } catch (e) { if (e instanceof EditError) return { edits: [], reply: e.message }; throw e; }
+  if (!edits.length) return { edits: [], reply: "Demo mode did not understand that. Try “make the kitchen bigger”, “Nordic style”, “make the house 14 m wide”, “add a sofa to the living room”, “rename Bedroom 1 to Guest room” or “add another floor”." };
+  try { edits.reduce((x, e) => applyEdit(x, e).model, m); } catch (e) { if (e instanceof EditError) return { edits: [], reply: e.message }; throw e; }
   return { edits, reply: "Here is a preview. Nothing changes until you apply it." };
 }

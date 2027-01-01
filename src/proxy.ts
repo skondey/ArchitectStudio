@@ -4,7 +4,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { supabaseKey, supabaseUrl } from "./lib/env";
 
-const OPEN = ["/login", "/signup", "/forgot", "/auth/confirm"];
+const OPEN = ["/login", "/signup", "/forgot", "/verify", "/auth/confirm"];
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
   const client = createServerClient(supabaseUrl(), supabaseKey(), {

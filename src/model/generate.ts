@@ -178,8 +178,8 @@ function build(b: Brief, floors: FloorPlan[], kind: LayoutKind, shape: Shape): C
     const level: Level = { id: `L${floor.index}`, index: floor.index, name: floorName(floor.index), elevation: round(z), height: heights[i], width: width[i], depth: round(depth) };
     z += heights[i];
     levels.push(level);
-    const add = (r: Omit<Room, "id" | "levelId">) => {
-      const room: Room = { ...r, id: nid("R"), levelId: level.id, x: round(r.x), y: round(r.y), w: round(r.w), d: round(r.d) };
+    const add = (r: NewRoom) => {
+      const room: Room = { ...FRESH, ...r, id: nid("R"), levelId: level.id, x: round(r.x), y: round(r.y), w: round(r.w), d: round(r.d) };
       rooms.push(room);
       return room;
     };
@@ -250,7 +250,8 @@ function build(b: Brief, floors: FloorPlan[], kind: LayoutKind, shape: Shape): C
   const W0 = bandW[b.basements];
   const model: BuildingModel = {
     schemaVersion: 1, layout: kind, roof: b.roof, levels, rooms, openings: [], outside,
-    courtyard: court ? { x: round(side + corridor), y: round(north + corridor), w: round(W0 - 2 * (side + corridor)), d: shape.courtDepth } : null, nextId: 1,
+    courtyard: court ? { x: round(side + corridor), y: round(north + corridor), w: round(W0 - 2 * (side + corridor)), d: shape.courtDepth } : null,
+    style: b.roof === "flat" ? "contemporary" : b.roof === "hip" ? "tropical" : "nordic", outsideFinish: {}, pitch: null, furniture: [], nextId: 1,
   };
   if (court && model.courtyard!.w < 3) return null;
   model.nextId = counter;
@@ -264,10 +265,13 @@ function build(b: Brief, floors: FloorPlan[], kind: LayoutKind, shape: Shape): C
   return { model, score: penalty };
 }
 
+/** Fields every new room starts with. */
+export const FRESH = { open: false, floor: null, wall: null, furnished: "auto" } as const;
+type NewRoom = Omit<Room, "id" | "levelId" | keyof typeof FRESH>;
 export const floorName = (i: number) => (i === 0 ? "Ground floor" : i < 0 ? (i === -1 ? "Basement" : `Basement ${-i}`) : `Floor ${i}`);
 
 /** Divides one flat into rooms. The hall touches the corridor and every other room. */
-function splitFlat(add: (r: Omit<Room, "id" | "levelId">) => Room, base: Omit<Room, "id" | "levelId">, item: Item, slot: Slot, unit: string, balcony: boolean) {
+function splitFlat(add: (r: NewRoom) => Room, base: NewRoom, item: Item, slot: Slot, unit: string, balcony: boolean) {
   const len = slot.vertical ? base.d : base.w, dep = slot.vertical ? base.w : base.d;
   const beds = item.bedrooms, bathW = 2.2, hallD = 1.8;
   const bedLen = beds ? Math.min(4.2, Math.max(near1((len * 0.5) / beds), bathW + 1)) : 0;
@@ -296,7 +300,7 @@ const WINDOW: Partial<Record<Room["category"], { h: number; sill: number; share:
 
 /** Adds doors and windows from the room layout. Ids depend on the rooms they join, so they stay stable. */
 export function autoOpenings(m: BuildingModel): Opening[] {
-  const out: Opening[] = [];
+  const list: Opening[] = [], out = { push: (o: Omit<Opening, "style" | "fixed">) => list.push({ ...o, style: "auto", fixed: false }), some: (f: (o: Opening) => boolean) => list.some(f) };
   for (const level of m.levels) {
     const rooms = m.rooms.filter((r) => r.levelId === level.id);
     const corridors = rooms.filter((r) => r.role === "corridor");
@@ -347,7 +351,7 @@ export function autoOpenings(m: BuildingModel): Opening[] {
       if (cw) out.push({ id: `W-${c.id}-C`, levelId: level.id, kind: "window", roomId: c.id, other: "court", at: 0.5, width: round(Math.min(10, segmentLength(cw) * 0.6), 2), height: 2.1, sill: 0.2 });
     }
   }
-  return out;
+  return list;
 }
 
 /** Creates the best layout of the requested kind, or explains why it cannot. */

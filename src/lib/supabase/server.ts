@@ -3,7 +3,7 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { supabaseKey, supabaseUrl } from "../env";
 
@@ -17,4 +17,8 @@ export async function db() {
   });
 }
 export const currentUser = cache(async () => (await (await db()).auth.getUser()).data.user);
-export async function requireUser() { const u = await currentUser(); if (!u) redirect("/login"); return u; }
+export interface Profile { name: string; role: "user" | "admin"; paused: boolean }
+export const currentProfile = cache(async (): Promise<Profile | null> => { const u = await currentUser(); if (!u) return null; const { data } = await (await db()).from("profiles").select("name,role,paused").eq("user_id", u.id).maybeSingle(); return data as Profile | null; });
+export async function requireUser() { const u = await currentUser(); if (!u) redirect("/login"); const p = await currentProfile(); if (!p || p.paused) redirect("/login?notice=paused"); return u; }
+/** For the admin page. The database checks again on every admin request. */
+export async function requireAdmin() { const u = await requireUser(); if ((await currentProfile())?.role !== "admin") notFound(); return u; }

@@ -14,7 +14,8 @@ import { PAPER, type Drawing, type Tone } from "./shapes";
 export interface ExportInfo { name: string; revision: string; date: string; stage: string; brief: Brief; site: Site; model: BuildingModel; checks: CheckReport; reviews: { discipline: string; decision: string; scope: string; reviewer: string; date: string }[] }
 const PT = 72 / 25.4, W = 420 * PT, H = 297 * PT, M = 10 * PT, BAND = 26 * PT;
 const SCALES = [20, 25, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 5000];
-const color = (t: Exclude<Tone, "none">) => { const h = PAPER[t]; return rgb(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255); };
+const hex = (h: string) => rgb(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255);
+const color = (t: Exclude<Tone, "none">) => hex(PAPER[t]);
 /** The built-in PDF fonts only cover Western letters; others become "?". */
 export const printable = (s: string) => s.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[–—−]/g, "-").replace(/[^\x20-\x7E\xA0-\xFF]/g, "?");
 
@@ -54,13 +55,16 @@ export async function drawingSet(info: ExportInfo): Promise<Uint8Array> {
     const ox = M + (areaW - d.w * k) / 2 - d.x * k, oy = M + BAND + (areaH + d.h * k) / 2 + d.y * k;
     const X = (x: number) => ox + x * k, Y = (y: number) => oy - y * k;
     for (const s of d.shapes) {
-      if (s.t === "rect") p.drawRectangle({ x: X(s.x), y: Y(s.y + s.h), width: s.w * k, height: s.h * k, ...(s.fill !== "none" ? { color: color(s.fill) } : {}), ...(s.stroke && s.stroke !== "none" ? { borderColor: color(s.stroke), borderWidth: Math.max(0.25, (s.sw ?? 0.05) * k) } : {}), ...(s.dash ? { borderDashArray: [6, 4] } : {}) });
+      if (s.t === "rect") p.drawRectangle({ x: X(s.x), y: Y(s.y + s.h), width: s.w * k, height: s.h * k, ...(s.paint ? { color: hex(s.paint) } : s.fill !== "none" ? { color: color(s.fill) } : {}), ...(s.stroke && s.stroke !== "none" ? { borderColor: color(s.stroke), borderWidth: Math.max(0.25, (s.sw ?? 0.05) * k) } : {}), ...(s.dash ? { borderDashArray: [6, 4] } : {}) });
       else if (s.t === "line") p.drawLine({ start: { x: X(s.x1), y: Y(s.y1) }, end: { x: X(s.x2), y: Y(s.y2) }, thickness: Math.max(0.2, s.sw * k), color: color(s.stroke as Exclude<Tone, "none">) });
       else if (s.t === "poly" || s.t === "arc") {
         const pts: [number, number][] = s.t === "poly" ? s.pts : Array.from({ length: 13 }, (_, i) => { const a = ((s.from + ((s.to - s.from) * i) / 12) * Math.PI) / 180; return [s.cx + s.r * Math.cos(a), s.cy + s.r * Math.sin(a)]; });
         const path = pts.map(([x, y], i) => `${i ? "L" : "M"}${(x * k).toFixed(2)} ${(y * k).toFixed(2)}`).join(" ");
-        if (s.t === "poly") p.drawSvgPath(`${path} Z`, { x: ox, y: oy, ...(s.fill !== "none" ? { color: color(s.fill) } : {}), ...(s.stroke && s.stroke !== "none" ? { borderColor: color(s.stroke), borderWidth: Math.max(0.25, (s.sw ?? 0.05) * k) } : {}) });
+        if (s.t === "poly") p.drawSvgPath(`${path} Z`, { x: ox, y: oy, ...(s.paint ? { color: hex(s.paint) } : s.fill !== "none" ? { color: color(s.fill) } : {}), ...(s.stroke && s.stroke !== "none" ? { borderColor: color(s.stroke), borderWidth: Math.max(0.25, (s.sw ?? 0.05) * k) } : {}) });
         else p.drawSvgPath(path, { x: ox, y: oy, borderColor: color(s.stroke as Exclude<Tone, "none">), borderWidth: Math.max(0.2, s.sw * k) });
+      } else if (s.t === "path") {
+        const path = s.lines.map((l) => `${l.map(([x, y], i) => `${i ? "L" : "M"}${(x * k).toFixed(2)} ${(y * k).toFixed(2)}`).join(" ")}${s.closed ? " Z" : ""}`).join(" ");
+        if (path) p.drawSvgPath(path, { x: ox, y: oy, ...(s.paint ? { color: hex(s.paint) } : {}), ...(s.ink ? { borderColor: hex(s.ink), borderWidth: Math.max(0.12, s.sw * k) } : {}) });
       } else if (s.t === "text") {
         const f = s.bold ? bold : font, size = s.size * k, t = printable(s.text), w = f.widthOfTextAtSize(t, size), shift = s.anchor === "middle" ? w / 2 : s.anchor === "end" ? w : 0;
         p.drawText(t, { x: X(s.x) - (s.rotate ? 0 : shift), y: Y(s.y) - (s.rotate ? shift : 0), size, font: f, color: color((s.tone ?? "ink") as Exclude<Tone, "none">), ...(s.rotate ? { rotate: { type: "degrees" as never, angle: 90 } } : {}) });

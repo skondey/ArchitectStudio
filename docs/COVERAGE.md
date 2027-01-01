@@ -3,6 +3,9 @@
 | Area | Status |
 | --- | --- |
 | Accounts, private projects, autosave, undo, revisions, comments, sharing | Implemented and tested |
+| User and admin accounts, pausing, email codes | Implemented and tested. Whether an email reaches the inbox depends on your sending domain |
+| Editing in plan, elevations and 3D, typed sizes, furniture, finishes, five styles | Implemented and tested |
+| Suggestions and live figures (usable area, glazing, plot cover, floor area ratio) | Implemented and tested. Common design guidance, not a code |
 | Room layouts, plans, sizes, schedules, PDF, CSV and JSON | Implemented and tested |
 | Three ADA size rules for US public buildings | Implemented and tested |
 | Elevations, section, roof plan, site sketch, 3D view | Concept only |
@@ -12,11 +15,18 @@
 | Reading a ground report, with every value shown with its source sentence | Implemented and tested. You must confirm the values |
 | Ghana Building Code (GS 1207:2018), US state and local codes, permits | Requires professional completion |
 | Ground investigation, foundation design, structure, fire, access, pipe and cable sizes, power supply, cooling | Requires professional completion |
-| Costs, curved walls, DWG, IFC, reading uploaded documents | Unsupported |
+| Cost | Your own rate times the floor area, nothing more |
+| Curved walls, DWG, IFC, reading uploaded documents | Unsupported |
 
 ## Known limits
 
-- Buildings are rectangular, with rooms along straight corridors. Curves, angles and irregular plots are not drawn.
+- The outside can step in on the front and back (L, U, T and stepped shapes, porches and notches). A pitched roof still covers the whole outline.
+- Walls in line move together on every floor, so columns and stairs stay lined up.
+- Finishes and furniture are typical ones for a concept. They are not products and carry no prices.
+- In the section and foundation sheets, slab layers, soil without a report and footing sizes are marked as assumed. They show the idea, not a design.
+- One saved step is one undo. Thirty steps are kept.
+
+- Rooms sit along straight corridors. Curves, angles and irregular plots are not drawn.
 - Room sizes are measured between wall centres. Wall and floor thicknesses are symbols.
 - Stairs, lifts and exits are space allowances. Nothing about escape is checked.
 - Every project stays at the Concept stage. Later stages need professional work outside this app.
@@ -28,7 +38,7 @@
 - Foundation sizes use assumed loads (floors 9 or 11 kN/m², roof 4.5 kN/m², walls 3.5 to 7 kN/m) and square pads. Without a bearing pressure the app uses 75 kPa and says so on every sheet. The app never invents soil values.
 - A ground report is read on the server. Text PDFs are read without sending them anywhere. Claude reads a report only when you tick the box, and every number it returns must be found in the report text or it is flagged. Scans can only be read by Claude and are always flagged for checking.
 - Plumbing and electrical layouts place fixtures and points by usual practice and route straight runs. They do not size pipes, cables or breakers, check the local code or check for clashes.
-- Dragging a room moves it beside the nearest room on the same floor, and a marker shows where it will land. Dragging a blue handle on the selected room's wall resizes it. Both keep every plan whole. Rooms are still arranged in strips along corridors and fill each floor exactly, so a room cannot sit at any spot on the page. That needs a different layout model.
+- Dragging a room moves it beside the nearest room on the same floor, and a marker shows where it will land. In simple mode, dragging a blue handle on the selected room's wall resizes it. Both keep every plan whole. Rooms are still arranged in strips along corridors and fill each floor exactly, so a room cannot sit at any spot on the page. That needs a different layout model.
 - Fire distances are straight runs through the doors drawn and use common planning figures (30 m walk, 15 m dead end, one stair above three floors) only to raise flags. Window opening uses a 5% planning figure. Neither is a code.
 - Simple mode shows six everyday views and a "More drawings" list. Architect mode shows every drawing, size and setting.
 - Every country can be chosen. Drawings use feet and inches in the United States, its territories, Liberia and Myanmar, and metres everywhere else. Schedules and CSV files stay in metres, and soil depths are always in metres.

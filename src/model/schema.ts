@@ -2,6 +2,7 @@
 // All lengths are metres and all areas are square metres. Plan origin is the
 // north-west corner of the building: x grows east, y grows south.
 import { z } from "zod";
+import { COLOR_IDS, FLOOR_IDS, ITEM_KINDS, OPENING_STYLES, STYLE_IDS, WALL_IDS, type OpeningStyle } from "./catalog";
 import { isCountry } from "./regions";
 
 export const BUILDING_TYPES = [
@@ -114,7 +115,12 @@ export const roomSchema = z.object({
   unit: z.string().max(60).nullable(),
   /** How far the room's outer wall steps back from the edge of the floor. The
    *  covered space this leaves is a porch, veranda or balcony. */
-  setback: num.min(0).max(4).default(0),
+  setback: num.min(0).max(12).default(0),
+  /** True when the space left by the setback is open to the sky: a notch in the outline, not a porch. */
+  open: z.boolean().default(false),
+  floor: z.enum(FLOOR_IDS).nullable().default(null), wall: z.enum(WALL_IDS).nullable().default(null),
+  /** "auto" rooms show suggested furniture. "custom" rooms show only the pieces saved in the model. */
+  furnished: z.enum(["auto", "custom"]).default("auto"),
   /** For a room carved out of another room, such as an ensuite: the id of the room it opens from. */
   within: z.string().max(60).nullable().default(null),
 });
@@ -126,6 +132,9 @@ export const openingSchema = z.object({
   roomId: id, other: z.string().min(1).max(60),
   /** Centre of the opening as a fraction (0 to 1) of the shared wall. */
   at: num.min(0).max(1), width: num.min(0.5).max(12), height: num.min(0.4).max(6), sill: num.min(0).max(3),
+  style: z.enum(Object.keys(OPENING_STYLES) as [OpeningStyle, ...OpeningStyle[]]).default("auto"),
+  /** Placed or changed by a person, so later edits leave it alone. */
+  fixed: z.boolean().default(false),
 });
 export type Opening = z.infer<typeof openingSchema>;
 
@@ -133,6 +142,10 @@ export const levelSchema = z.object({ id, index: z.number().int(), name: z.strin
 export type Level = z.infer<typeof levelSchema>;
 
 export const outsideSchema = z.object({ id, kind: z.enum(["parking", "terrace", "courtyard"]), name: z.string().max(60), x: num, y: num, w: num.positive(), d: num.positive(), bays: z.number().int().min(0) });
+
+/** A piece of furniture. x and y are its centre. At rot 0 its back faces north. */
+export const itemSchema = z.object({ id, roomId: id, kind: z.enum(ITEM_KINDS), x: num, y: num, w: num.min(0.1).max(12), d: num.min(0.1).max(12), h: num.min(0.01).max(6), rot: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]), color: z.enum(COLOR_IDS) });
+export type Item = z.infer<typeof itemSchema>;
 
 export const modelSchema = z.object({
   schemaVersion: z.literal(1),
@@ -143,6 +156,13 @@ export const modelSchema = z.object({
   openings: z.array(openingSchema).max(40000),
   outside: z.array(outsideSchema).max(20),
   courtyard: z.object({ x: num, y: num, w: num, d: num }).nullable(),
+  /** One of the five styles, or null for designs made before styles existed. */
+  style: z.enum(STYLE_IDS).nullable().default(null),
+  /** Finishes chosen instead of the ones that come with the style. */
+  outsideFinish: z.object({ wall: z.string().max(30), accent: z.string().max(30), roof: z.string().max(30), frame: z.string().max(30), door: z.string().max(30) }).partial().default({}),
+  /** Roof rise for each metre of half depth. Null follows the style. */
+  pitch: num.min(0.1).max(1.5).nullable().default(null),
+  furniture: z.array(itemSchema).max(6000).default([]),
   /** Counter used to give every new object an id that is never reused. */
   nextId: z.number().int().min(1),
 });
