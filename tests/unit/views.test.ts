@@ -17,7 +17,7 @@ import { designFire } from "@/engineering/fire";
 import { designFoundation } from "@/engineering/foundation";
 import { designFrame } from "@/engineering/structure";
 import { designVentilation } from "@/engineering/ventilation";
-import { designElectrical, designPlumbing } from "@/engineering/services";
+import { designElectrical, designPlumbing, fixturesFor } from "@/engineering/services";
 import { PLACEHOLDER_BEARING, readSoilText, soilWarnings } from "@/engineering/soil";
 import { pitchedRoof, planting, solids } from "@/drawings/solid";
 import { applyEdit, canResize, geometryProblems, movableWalls, unreachableRooms } from "@/model/edit";
@@ -173,19 +173,24 @@ describe("typed edits inside and between rooms", () => {
     expect(model.openings.some((o) => o.kind === "door" && [o.roomId, o.other].sort().join() === [sub.id, host.id].sort().join())).toBe(true);
     expect(area(sub)).toBeGreaterThan(3); expect(host.w * host.d).toBeGreaterThan(8);
   });
-  it("adds a makeup area inside a bathroom or the ensuite itself, and can take it out again", () => {
+  it("puts a makeup area in the ensuite as a vanity unit with its own basin, and can take the ensuite out again", () => {
     const withSuite = typed("add an ensuite in the master bedroom").model;
-    const again = typed("add a makeup area in the ensuite", withSuite);
-    const area1 = again.model.rooms.find((r) => r.name === "Makeup area");
-    expect(area1?.within).toBe(withSuite.rooms.find((r) => r.name === "Ensuite")!.id);
+    const again = typed("add a makeup area in the ensuite", withSuite), suite = withSuite.rooms.find((r) => r.name === "Ensuite")!;
+    expect(again.model.rooms.some((r) => r.name === "Makeup area")).toBe(false);
+    expect(again.model.furniture.some((f) => f.roomId === suite.id && f.kind === "vanity")).toBe(true);
+    expect(fixturesFor(suite, again.model.furniture)).toHaveLength(fixturesFor(suite).length + 1);
     expect(geometryProblems(again.model)).toEqual([]);
     expect(() => applyEdit(withSuite, { type: "removeRoom", roomId: withSuite.rooms.find((r) => r.name === "Master bedroom" || r.id === withSuite.rooms.find((x) => x.name === "Ensuite")!.within)!.id })).toThrow(/Remove the rooms inside/);
     const removed = applyEdit(withSuite, { type: "removeRoom", roomId: withSuite.rooms.find((r) => r.name === "Ensuite")!.id }).model;
     expect(removed.rooms).toHaveLength(house.rooms.length); expect(geometryProblems(removed)).toEqual([]);
   });
   it("says so when a room is too small for what was asked", () => {
-    const tiny = typed("add a makeup area in the ensuite", typed("add an ensuite in the master bedroom").model);
-    expect(() => applyEdit(tiny.model, { type: "addRoomInside", hostId: tiny.model.rooms.find((r) => r.name === "Makeup area")!.id, name: "Sauna" })).toThrow(/too small|too narrow/);
+    const suite = typed("add an ensuite in the master bedroom").model, tiny = applyEdit(suite, { type: "addRoomInside", hostId: suite.rooms.find((r) => r.name === "Ensuite")!.id, name: "Store", area: 1.5 }).model;
+    expect(() => applyEdit(tiny, { type: "addRoomInside", hostId: tiny.rooms.find((r) => r.name === "Store")!.id, name: "Sauna" })).toThrow(/too small|too narrow/);
+  });
+  it("asks which room a vanity belongs in instead of guessing", () => {
+    const r = demoEdits("add a vanity", house, house.levels.find((l) => l.index === 0)!.id);
+    expect(r.edits).toEqual([]); expect(r.reply).toMatch(/Which room/);
   });
   it("uses a typical size when none is given, and the size when it is given", () => {
     expect(typed("add a walk-in wardrobe in the master bedroom").model.rooms.find((r) => r.name === "Walk-in wardrobe")).toBeTruthy();

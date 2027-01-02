@@ -94,35 +94,42 @@ export function demoBrief(message: string, current: Brief | null, country = ""):
   };
 }
 
-export interface EditReply { edits: Edit[]; reply: string; view?: ViewId }
+export interface EditReply { edits: Edit[]; reply: string; view?: ViewId; /** The reply is a question. Nothing was understood well enough to change. */ ask?: true }
 const CATS: [RegExp, Edit & { type: "addRoom" } extends infer T ? T extends { category: infer C } ? C : never : never, number][] = [[/bed/i, "sleeping", 14], [/bath|toilet|wc|shower/i, "wet", 6], [/kitchen/i, "kitchen", 14], [/store|storage|closet|pantry/i, "storage", 6], [/class/i, "teaching", 55], [/consult|treat|ward/i, "care", 16], [/shop/i, "retail", 40], [/office|study|meeting/i, "work", 14], [/living|lounge/i, "living", 22]];
 
 const FLOOR_WORDS: [RegExp, string][] = [[/walnut/, "walnut"], [/ash|pale wood/, "ash"], [/oak|wood|timber/, "oak"], [/porcelain|white tile/, "porcelain"], [/slate/, "slate"], [/terracotta/, "terracotta"], [/marble/, "marble"], [/terrazzo/, "terrazzo"], [/concrete/, "concrete"], [/carpet/, "carpetgrey"], [/tile/, "porcelain"]];
 const SIDE_WORDS: [RegExp, "N" | "S" | "E" | "W"][] = [[/\b(back|rear|north)\b/, "N"], [/\b(right|east)\b/, "E"], [/\b(left|west)\b/, "W"], [/\b(front|south)\b/, "S"]];
 /** Requests about looks, sizes, finishes, furniture and openings. Returns true when it understood one. */
-function extra(t: string, m: BuildingModel, levelId: string, findRoom: (p: string) => { id: string } | null, edits: Edit[]): boolean {
+function extra(t: string, m: BuildingModel, levelId: string, findRoom: (p: string) => { id: string } | null, edits: Edit[], pickedId?: string): boolean {
   const start = edits.length, style = STYLE_IDS.find((s) => t.includes(s) || t.includes(STYLES[s].name.toLowerCase())), place = /\b(?:in|inside|into|to|of|for) (?:the |my |our )?([a-z0-9’ -]+?)(?: with | to | and |[,.]|$)/.exec(t), room = place ? findRoom(place[1]) : null;
   if (style && /style|look|make|turn|use|change/.test(t)) edits.push({ type: "setStyle", style });
   const wide = /(\d+(?:\.\d+)?) ?(?:m|metres|meters) wide/.exec(t), deep = /(\d+(?:\.\d+)?) ?(?:m|metres|meters) deep/.exec(t);
   if (/building|house|\bit\b|whole|clinic|school|office/.test(t) && !room && (wide || deep)) edits.push({ type: "resizeBuilding", ...(wide ? { width: Number(wide[1]) } : {}), ...(deep ? { depth: Number(deep[1]) } : {}) });
   const shape = /\b([lut])[ -]?shaped?\b/.exec(t); if (shape) edits.push({ type: "setShape", shape: shape[1].toUpperCase() as "L", side: /back|rear/.test(t) ? "N" : "S", depth: 2 });
   if (/floor(ing)?s?\b/.test(t) && !/add|remove|another|storey/.test(t)) { const f = FLOOR_WORDS.find(([re]) => re.test(t)), any = room ?? m.rooms.find((r) => r.levelId === levelId && r.role === "room"); if (f && any) edits.push({ type: "setFinish", roomId: any.id, surface: "floor", finish: f[1] as "oak", scope: room ? "room" : "building" }); }
-  if (room && /\b(add|put|place)\b/.test(t)) {
-    if (/\bwindow/.test(t)) edits.push(...sides(m, room.id, t).map((f): Edit => ({ type: "addOpening", roomId: room.id, other: `out:${f}`, kind: "window" })).slice(0, 1));
-    else { const said = /\b(?:add|put|place) (?:an? |the )?([a-z -]+?) (?:in|inside|into|to)\b/.exec(t)?.[1].trim(), kind = said && ITEM_KINDS.find((k) => k === said.replace(/ /g, "") || CATALOG[k].name.toLowerCase() === said) || said && ITEM_KINDS.find((k) => CATALOG[k].name.toLowerCase().includes(said)); if (kind) edits.push({ type: "addItem", roomId: room.id, kind }); }
+  // With no room named, a door, window or piece of furniture goes in the room that is picked.
+  const host = room ?? (place || !pickedId ? null : { id: pickedId });
+  if (host && /\b(add|put|place)\b/.test(t)) {
+    if (/\bwindow/.test(t)) edits.push(...sides(m, host.id, t).map((f): Edit => ({ type: "addOpening", roomId: host.id, other: `out:${f}`, kind: "window" })).slice(0, 1));
+    else { const said = /\b(?:add|put|place) (?:an? |the )?([a-z -]+?) (?:in|inside|into|to)\b/.exec(t)?.[1].trim(), kind = said && ITEM_KINDS.find((k) => k === said.replace(/ /g, "") || CATALOG[k].name.toLowerCase() === said) || said && ITEM_KINDS.find((k) => CATALOG[k].name.toLowerCase().includes(said)); if (kind) edits.push({ type: "addItem", roomId: host.id, kind }); }
   }
-  if (room && /\bfurnish/.test(t)) edits.push({ type: "furnishRoom", roomId: room.id, mode: "suggest" });
+  if (host && /\bfurnish/.test(t)) edits.push({ type: "furnishRoom", roomId: host.id, mode: "suggest" });
   return edits.length > start;
 }
 function sides(m: BuildingModel, roomId: string, t: string) { const r = m.rooms.find((x) => x.id === roomId)!, l = m.levels.find((x) => x.id === r.levelId)!, said = SIDE_WORDS.find(([re]) => re.test(t))?.[1], free = FACES.filter((f) => outsideWall(r, l, f)); return said && free.includes(said) ? [said] : free; }
-export function demoEdits(message: string, m: BuildingModel, levelId: string): EditReply {
+/** `selectedRoomId` is the room picked in the drawing. It answers "which room?" when the words do not. */
+export function demoEdits(message: string, m: BuildingModel, levelId: string, selectedRoomId?: string | null): EditReply {
   const t = message.toLowerCase(), edits: Edit[] = [];
   // "Show me the plumbing" changes what is on screen and nothing in the design.
   const ask = /^\s*(?:please\s+|can you\s+|could you\s+)?(?:show|open|display|view|see|go to|take me to|let me see|switch to)\b/.exec(t), wanted = ask ? VIEW_WORDS.find(([re]) => re.test(t.slice(ask[0].length))) : null;
   if (wanted) return { edits: [], view: wanted[1], reply: `Showing the ${VIEW_NAMES[wanted[1]].plain.toLowerCase()}.` };
   const level = m.levels.find((l) => t.includes(l.name.toLowerCase())) ?? m.levels.find((l) => l.id === levelId)!;
   const named = m.rooms.filter((r) => t.includes(r.name.toLowerCase())).sort((a, b) => b.name.length - a.name.length || Number(b.levelId === level.id) - Number(a.levelId === level.id));
-  const loose = named[0] ?? m.rooms.find((r) => r.levelId === level.id && canResize(r, m) && r.name.toLowerCase().split(/\W+/).some((w) => w.length > 3 && t.includes(w)));
+  // Rooms whose name shares a word with the request. One match is clear. Several need a question, unless a room is picked.
+  const said = m.rooms.filter((r) => r.levelId === level.id && canResize(r, m) && r.name.toLowerCase().split(/\W+/).some((w) => w.length > 3 && t.includes(w))), picked = selectedRoomId ? m.rooms.find((r) => r.id === selectedRoomId) : undefined;
+  const loose = named[0] ?? (picked && said.includes(picked) ? picked : said.length === 1 ? said[0] : picked && !said.length && /\b(it|this|that)\b/.test(t) ? picked : undefined);
+  const WHICH = " Select the room in the drawing or the list, then press Preview change again.";
+  const question = !loose && /remove|delete|rename|\bcall\b|bigger|larger|wider|longer|increase|smaller|narrower|reduce|shrink/.test(t) ? (said.length > 1 ? `Which room do you mean: ${said.map((r) => r.name).join(", ")}?${WHICH}` : /\b(it|this|that)\b/.test(t) ? `Which room do you mean?${WHICH}` : null) : null;
   const pool = m.rooms.filter((r) => r.role === "room"), here = pool.filter((r) => r.levelId === level.id), big = (list: typeof pool) => [...list].sort((a, b) => area(b) - area(a))[0] ?? null;
   /** Finds the room a person means by words like "the master bedroom" or "the bathroom". */
   const findRoom = (phrase: string) => {
@@ -134,22 +141,34 @@ export function demoEdits(message: string, m: BuildingModel, levelId: string): E
   };
   const nest0 = /\badd (?:an? |another |one more )?([a-z’ -]+?) (?:in|inside|into|within|to) (?:the |my |our )?([a-z0-9’ -]+?)(?: with | of |[,.]|$)/.exec(t), mover = /\b(?:move|put|place|shift) (?:the |my |our )?([a-z0-9’ -]+?) (next to|beside|near|before|after|by) (?:the |my |our )?([a-z0-9’ -]+?)(?:[,.]|$)/.exec(t);
   // A sofa or a window is not a room to carve out.
-  const nest = nest0 && !/window|door/.test(nest0[1]) && !ITEM_KINDS.some((k) => k === nest0[1].replace(/ /g, "") || CATALOG[k].name.toLowerCase().includes(nest0[1].trim())) ? nest0 : null;
+  const VANITY = /make-?up|vanity|dressing table/, vanityAsk = /\b(add|put|place|need|want)\b/.test(t) && VANITY.test(t), vanityHost = vanityAsk ? (nest0 && VANITY.test(nest0[1]) ? findRoom(nest0[2]) : loose ?? findRoom("ensuite")) : null;
+  // A makeup area or vanity is a piece of furniture, not a room of its own.
+  if (vanityAsk && !vanityHost) return { edits: [], ask: true, reply: `Which room should the vanity go in?${WHICH} Or say for example \u201Cadd a vanity in the ensuite\u201D.` };
+  const nest = nest0 && !VANITY.test(nest0[1]) && !/window|door/.test(nest0[1]) && !ITEM_KINDS.some((k) => k === nest0[1].replace(/ /g, "") || CATALOG[k].name.toLowerCase().includes(nest0[1].trim())) ? nest0 : null;
   const inner = nest ? findRoom(nest[2]) : null, mover1 = mover ? findRoom(mover[1]) : null, mover2 = mover ? findRoom(mover[3]) : null;
-  if (nest && inner && !m.levels.some((l) => nest[2].includes(l.name.toLowerCase()))) {
+  // "A bedroom with an ensuite", "bedroom ensuite", "ensuite bedroom": one request, a bedroom and the bathroom inside it.
+  const suiteBed = /\b((?:[a-z-]+ ){0,2})bed ?room\b(?: of \d+(?:\.\d+)? ?(?:m2|m\u00B2|sq\w*(?: ?m\w*)?))?(?: with| having| including| plus| and| that has| which has)? ?(?:an? |its own |their own |own |attached |private |a private |a separate )*(?:en-?suite|bath ?room|shower room)\b|\b(?:en-?suite|ensuite) bed ?room\b/.exec(t);
+  if (suiteBed && !vanityHost) {
+    const label = standardFor(`${suiteBed[1] ?? ""}bedroom`)?.label ?? "Bedroom", numbered = m.rooms.filter((r) => /^bed ?room( \d+)?$/i.test(r.name)).map((r) => Number(/\d+/.exec(r.name)?.[0] ?? 1));
+    const name = label === "Bedroom" && numbered.length ? `Bedroom ${Math.max(...numbered) + 1}` : label, size = /(\d+(?:\.\d+)?) ?(?:m2|m\u00B2|sq)/.exec(t);
+    edits.push({ type: "addRoom", levelId: level.id, name, category: "sleeping", area: size ? Number(size[1]) : standardFor(name)?.area ?? 14, ensuite: true });
+  } else if (vanityHost) edits.push({ type: "addItem", roomId: vanityHost.id, kind: vanityHost.category === "wet" ? "vanity" : "dresser" });
+  else if (nest && inner && !m.levels.some((l) => nest[2].includes(l.name.toLowerCase()))) {
     const name = nest[1].trim().slice(0, 40), size = /(\d+(?:\.\d+)?) ?(?:m2|m²|sq)/.exec(t);
     edits.push({ type: "addRoomInside", hostId: inner.id, name: name[0].toUpperCase() + name.slice(1), ...(standardFor(name) ? {} : { category: "flexible" as const }), area: sizeFor(name, size ? Number(size[1]) : null) });
-  } else if (extra(t, m, level.id, findRoom, edits)) { /* style, size, finishes, furniture or openings */ }
+  } else if (extra(t, m, level.id, findRoom, edits, picked?.id)) { /* style, size, finishes, furniture or openings */ }
   else if (mover && mover1 && mover2 && mover1.id !== mover2.id) edits.push({ type: "moveRoom", roomId: mover1.id, nearId: mover2.id, after: mover[2] !== "before" });
   else if (/add (another |a |one more )?(floor|storey|level)/.test(t)) edits.push({ type: "addFloor" });
   else if (/(remove|delete) (the )?(top|last|upper) (floor|storey)/.test(t)) edits.push({ type: "removeFloor" });
   else if (/roof/.test(t) && /flat|gable|pitched|hip/.test(t)) edits.push({ type: "setRoof", roof: /flat/.test(t) ? "flat" : /hip/.test(t) ? "hip" : "gable" });
+  else if (/\badd\b.*\b(windows?|doors?)\b/.test(t)) return { edits: [], ask: true, reply: `Which room should it go in?${WHICH} Or say for example \u201Cadd a window in the kitchen\u201D.` };
   else if (/\badd\b/.test(t)) {
     const name = (/add (?:an? |another |one more )?([a-z' -]+?)(?: of | on | to | in |,|\.|\d|$)/.exec(t)?.[1] ?? "room").trim().slice(0, 40);
     const cat = CATS.find(([re]) => re.test(name)), size = /(\d+(?:\.\d+)?) ?(?:m2|m²|sq)/.exec(t);
     const std = standardFor(name);
     edits.push({ type: "addRoom", levelId: level.id, name: name[0].toUpperCase() + name.slice(1), category: std?.category ?? cat?.[1] ?? "flexible", area: size ? Number(size[1]) : std?.area ?? cat?.[2] ?? 12 });
-  } else if (loose && /remove|delete/.test(t)) edits.push({ type: "removeRoom", roomId: loose.id });
+  } else if (question) return { edits: [], ask: true, reply: question };
+  else if (loose && /remove|delete/.test(t)) edits.push({ type: "removeRoom", roomId: loose.id });
   else if (loose && /rename|call/.test(t)) { const to = /(?:to|call (?:it|the \w+)) ["']?([\w' -]+)/.exec(message)?.[1]; if (to) edits.push({ type: "renameRoom", roomId: loose.id, name: to.trim().slice(0, 60) }); }
   else if (loose && /bigger|larger|wider|longer|increase|smaller|narrower|reduce|shrink/.test(t)) {
     const by = /(\d+(?:\.\d+)?) ?m\b/.exec(t), grow = /bigger|larger|wider|longer|increase/.test(t), step = by ? Number(by[1]) : roomLength(loose) * 0.15;

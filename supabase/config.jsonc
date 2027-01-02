@@ -286,7 +286,8 @@
 
       "template": {
         "confirmation": { "subject": "Your ArchitectStudio code", "content_path": "./supabase/templates/confirmation.html" },
-        "recovery": { "subject": "Your ArchitectStudio password code", "content_path": "./supabase/templates/recovery.html" }
+        "recovery": { "subject": "Your ArchitectStudio password code", "content_path": "./supabase/templates/recovery.html" },
+        "email_change": { "subject": "Your ArchitectStudio email change code", "content_path": "./supabase/templates/email_change.html" }
       },
 
       // Uncomment to customize email template

@@ -1,0 +1,79 @@
+Local prototype checks only. Not professional geometry certification, engineering validation, authentication or live AI testing.
+
+PASS: Concept 1 keeps three bedrooms
+PASS: Concept 1 keeps two bathrooms
+PASS: Concept 1 has no local overlap/parent-access errors
+PASS: Concept 1 footprint is not a filled rectangle
+PASS: Concept 1 does not introduce a central corridor
+PASS: Concept 2 keeps three bedrooms
+PASS: Concept 2 keeps two bathrooms
+PASS: Concept 2 has no local overlap/parent-access errors
+PASS: Concept 2 footprint is not a filled rectangle
+PASS: Concept 2 does not introduce a central corridor
+PASS: Concept 3 keeps three bedrooms
+PASS: Concept 3 keeps two bathrooms
+PASS: Concept 3 has no local overlap/parent-access errors
+PASS: Concept 3 footprint is not a filled rectangle
+PASS: Concept 3 does not introduce a central corridor
+PASS: Three layouts have distinct geometry
+PASS: Three layouts have different physical adjacency graphs
+PASS: Ensuite edit adds a real modeled room
+PASS: Ensuite split conserves concept floor area
+PASS: Ensuite edit preserves local non-overlap and parent access
+PASS: Colliding room move is rejected without mutating geometry
+PASS: ArchitectStudio landing renders
+PASS: Architectural inspiration asset loads
+PASS: Workspace has nine editable baseline rooms
+PASS: Viewport workspace exposes drawing tools and assistant
+PASS: Pointer drag changes actual kitchen geometry by 0.6 m
+PASS: Disconnected room access becomes a visible coordination issue
+PASS: Drag produces an undo transaction
+PASS: Undo restores room coordinates
+PASS: Numeric dimension editing changes model geometry
+PASS: Resize handle changes actual room dimensions
+PASS: Two canvas clicks create a real measured dimension
+PASS: Word command modifies the existing plan
+PASS: Word command reshapes original bedroom boundary
+PASS: Undo restores complete pre-command geometry
+PASS: Makeup command adds an editable fixture rather than another room
+PASS: Added vanity is draggable within its host room
+PASS: Comparison displays three distinct concept drawings
+PASS: Alternate angled plan becomes the editable model
+PASS: Floor tool creates a second independent level
+PASS: Editing copied floor does not change ground-floor kitchen
+PASS: Local save stores both levels
+PASS: Massing view derives from active room geometry
+PASS: Editable model JSON exports
+PASS: Studio account entry opens profile
+PASS: Profile name updates local identity
+PASS: Email change stays pending and preserves current address
+PASS: Password mismatch receives a useful validation error
+PASS: No page-wide overflow: home at 320px
+PASS: No page-wide overflow: projects at 320px
+PASS: No page-wide overflow: account at 320px
+PASS: No page-wide overflow: studio at 320px
+PASS: Concept comparison fits 320px
+PASS: No page-wide overflow: home at 390px
+PASS: No page-wide overflow: projects at 390px
+PASS: No page-wide overflow: account at 390px
+PASS: No page-wide overflow: studio at 390px
+PASS: Concept comparison fits 390px
+PASS: No page-wide overflow: home at 768px
+PASS: No page-wide overflow: projects at 768px
+PASS: No page-wide overflow: account at 768px
+PASS: No page-wide overflow: studio at 768px
+PASS: Concept comparison fits 768px
+PASS: No page-wide overflow: home at 1024px
+PASS: No page-wide overflow: projects at 1024px
+PASS: No page-wide overflow: account at 1024px
+PASS: No page-wide overflow: studio at 1024px
+PASS: Concept comparison fits 1024px
+PASS: No page-wide overflow: home at 1536px
+PASS: No page-wide overflow: projects at 1536px
+PASS: No page-wide overflow: account at 1536px
+PASS: No page-wide overflow: studio at 1536px
+PASS: Concept comparison fits 1536px
+PASS: Mobile assistant can be opened beside the canvas
+PASS: Saved local multi-floor model can be reopened after reload
+PASS: No JavaScript errors: 
+PASS: No external requests, credential submission or fake AI calls

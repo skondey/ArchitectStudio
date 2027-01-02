@@ -1,0 +1,37 @@
+/* The workspace: floor tabs, drawing options, tool rail and status bar around the drawing. */
+.ws-bar { align-items: center; gap: 8px 14px; }
+.floors { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+.floors .btn { min-height: 30px; padding: 0 12px; border-color: transparent; }
+.floors .btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.field.inline { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; }
+.field.inline select { min-height: 32px; }
+.pop { position: relative; }
+.pop > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; user-select: none; }
+.pop > summary::-webkit-details-marker { display: none; }
+.pop > summary::after { content: "▾"; margin-left: 6px; font-size: 11px; color: var(--muted); }
+.pop[open] > summary { background: var(--tint); }
+.pop-body { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 220px; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--card); border: 1px solid var(--border, var(--line)); border-radius: 6px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.14); }
+.pop-body .check { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.ws-stage { display: flex; align-items: stretch; gap: 8px; }
+.ws-stage > .canvas { flex: 1 1 auto; min-width: 0; }
+.rail { display: flex; flex-direction: column; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); align-self: flex-start; }
+.rail .btn { min-width: 64px; justify-content: center; }
+.rail .btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.statusbar { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.statusbar .bad { color: var(--fail-ink); font-weight: 600; }
+.statusbar .push { margin-left: auto; }
+@media (max-width: 700px) {
+  .ws-stage { flex-direction: column; }
+  .rail { flex-direction: row; flex-wrap: wrap; align-self: stretch; }
+  .pop-body { position: static; box-shadow: none; margin-top: 4px; }
+}
+/* The design assistant: a normal panel on wide screens, a sheet from the bottom edge on narrow ones. */
+.assist-toggle { display: none; }
+@media (max-width: 1080px) {
+  .studio { padding-bottom: 88px; }
+  .assist { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 0 12px 12px; pointer-events: none; }
+  .assist > * { pointer-events: auto; }
+  .assist-toggle { display: inline-flex; box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); }
+  .assist-body { align-self: stretch; max-height: 68vh; overflow: auto; box-shadow: 0 -8px 28px rgb(0 0 0 / 0.22); }
+  .assist[data-open="false"] .assist-body { display: none; }
+}

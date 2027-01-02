@@ -12,9 +12,9 @@ export function chain(out: Shape[], at: number[], horizontal: boolean, fixed: nu
 }
 export function dimension(out: Shape[], x1: number, y1: number, x2: number, y2: number, text: string, size: number) {
   const vertical = Math.abs(x1 - x2) < EPS, k = size * 0.35;
-  out.push({ t: "line", x1, y1, x2, y2, stroke: "muted", sw: 0.025 });
-  for (const [x, y] of [[x1, y1], [x2, y2]]) out.push({ t: "line", x1: x - k, y1: y + k, x2: x + k, y2: y - k, stroke: "muted", sw: 0.04 });
-  if (text) out.push(vertical ? { t: "text", x: x1 - size * 0.4, y: (y1 + y2) / 2, text, size, anchor: "middle", rotate: true } : { t: "text", x: (x1 + x2) / 2, y: y1 + size * 1.3, text, size, anchor: "middle" });
+  out.push({ layer: "dimensions", t: "line", x1, y1, x2, y2, stroke: "muted", sw: 0.025 });
+  for (const [x, y] of [[x1, y1], [x2, y2]]) out.push({ layer: "dimensions", t: "line", x1: x - k, y1: y + k, x2: x + k, y2: y - k, stroke: "muted", sw: 0.04 });
+  if (text) out.push(vertical ? { layer: "dimensions", t: "text", x: x1 - size * 0.4, y: (y1 + y2) / 2, text, size, anchor: "middle", rotate: true } : { layer: "dimensions", t: "text", x: (x1 + x2) / 2, y: y1 + size * 1.3, text, size, anchor: "middle" });
 }
 
 /** Writes a name and a size inside a space. If both do not fit, the name goes in alone. */
@@ -24,7 +24,7 @@ export function label(out: Shape[], text: string, sub: string | string[] | null,
 }
 function place(out: Shape[], text: string, subs: string[] | null, x: number, y: number, w: number, d: number) {
   const sub = subs?.length ? subs : null;
-  const words = text.split(" "), cpl = (size: number) => Math.max(3, Math.floor((w - 0.2) / (size * 0.56)));
+  const words = text.split(" "), cpl = (size: number) => Math.max(3, Math.floor((w - 0.2) / (size * 0.62)));
   let size = 0.42, lines: string[] = [];
   for (; size >= 0.2; size -= 0.04) {
     lines = [];
@@ -33,6 +33,6 @@ function place(out: Shape[], text: string, subs: string[] | null, x: number, y: 
   }
   if (size < 0.2) return false;
   const all = sub ? [...lines, ...sub] : lines, lh = size * 1.25, first = lines.length;
-  all.forEach((t, i) => out.push({ t: "text", x: x + w / 2, y: y + d / 2 + (i - (all.length - 1) / 2) * lh + size * 0.35, text: t, size: i >= first ? size * 0.9 : size, anchor: "middle", bold: i < first, tone: i >= first ? "muted" : "ink" }));
+  all.forEach((t, i) => out.push({ layer: "labels", t: "text", x: x + w / 2, y: y + d / 2 + (i - (all.length - 1) / 2) * lh + size * 0.35, text: t, size: i >= first ? size * 0.9 : size, anchor: "middle", bold: i < first, tone: i >= first ? "muted" : "ink" }));
   return true;
 }

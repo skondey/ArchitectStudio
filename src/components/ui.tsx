@@ -1,16 +1,14 @@
 // Small shared pieces: brand, headers, status chips and drawings.
 import Link from "next/link";
 import { STATUS_TEXT, type Status } from "@/checks/run";
-import type { Drawing, Shape, Tone } from "@/drawings/shapes";
+import type { Drawing, Layer, Shape, Tone } from "@/drawings/shapes";
 import { logOut } from "@/lib/auth-actions";
-import { ThemeToggle } from "./theme-toggle";
 
 export const Brand = ({ href = "/projects" }: { href?: string }) => (
-  <Link href={href} className="brand"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 26 26"><path d="M3 23V9L13 3l10 6v14h-7v-8h-6v8Z" fill="none" stroke="var(--link)" strokeWidth="2.6" strokeLinejoin="round" /></svg>ArchitectStudio</Link>
+  <Link href={href} className="brand"><svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28"><path d="M4 24 14 4l10 20M8.5 17h11" fill="none" stroke="var(--olive)" strokeWidth="2.4" strokeLinecap="square" strokeLinejoin="miter" /></svg><span>Architect<b>Studio</b></span></Link>
 );
 export const StatusChip = ({ status, text }: { status: Status; text?: string }) => <span className={`chip ${status}`}>{text ?? STATUS_TEXT[status]}</span>;
 export const LogOut = () => <form action={logOut}><button className="btn">Log out</button></form>;
-export const AppHeader = ({ admin = false }: { admin?: boolean }) => <header className="top"><div className="bar"><Brand /><div className="row push">{admin && <Link className="btn quiet" href="/admin">Admin</Link>}<Link className="btn quiet" href="/account">Account</Link><ThemeToggle /><LogOut /></div></div></header>;
 export const PageHead = ({ title, children }: { title: string; children?: React.ReactNode }) => <div className="col tight"><h1>{title}</h1>{children && <p className="lead">{children}</p>}</div>;
 
 const fill = (t: Tone) => (t === "none" ? "none" : `var(--d-${t})`);
@@ -30,8 +28,8 @@ function ShapeView({ s, onPick }: { s: Shape; onPick?: (id: string) => void }) {
   }
 }
 /** Shows a drawing as SVG. Screen readers get its description; lists nearby hold the details. */
-export function DrawingView({ d, onPick, style, hidden, children }: { d: Drawing; onPick?: (id: string) => void; style?: React.CSSProperties; hidden?: boolean; /** Editing handles drawn on top, in the drawing's own metres. */ children?: React.ReactNode }) {
-  return <svg className="drawing" style={style} viewBox={`${n(d.x)} ${n(d.y)} ${n(d.w)} ${n(d.h)}`} {...(hidden ? { "aria-hidden": true } : { role: "img", "aria-label": d.alt })}>{d.shapes.map((s, i) => <ShapeView key={i} s={s} onPick={onPick} />)}{children}</svg>;
+export function DrawingView({ d, onPick, style, hidden, layersOff, children }: { d: Drawing; /** Groups of marks to leave out on screen. */ layersOff?: Layer[]; onPick?: (id: string) => void; style?: React.CSSProperties; hidden?: boolean; /** Editing handles drawn on top, in the drawing's own metres. */ children?: React.ReactNode }) {
+  return <svg className="drawing" style={style} viewBox={`${n(d.x)} ${n(d.y)} ${n(d.w)} ${n(d.h)}`} {...(hidden ? { "aria-hidden": true } : { role: "img", "aria-label": d.alt })}>{d.shapes.map((s, i) => (layersOff?.length && "layer" in s && s.layer && layersOff.includes(s.layer) ? null : <ShapeView key={i} s={s} onPick={onPick} />))}{children}</svg>;
 }
 /** One time format for everyone, so the server and browser agree. */
 export const when = (iso: string) => `${new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(new Date(iso))} UTC`;

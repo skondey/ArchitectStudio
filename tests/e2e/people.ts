@@ -28,5 +28,5 @@ export async function toStudio(page: Page) {
   for (const box of await boxes.all()) await box.check();
   await page.getByRole("button", { name: "Confirm and add the site" }).click(); await expect(page).toHaveURL(/\/site$/);
   await page.getByLabel("Country").selectOption("GH"); await page.getByLabel("Town and assembly").fill("Kumasi"); await page.getByLabel("Plot width").fill("40"); await page.getByLabel("Plot depth").fill("35");
-  await page.getByRole("button", { name: "Continue to layouts" }).click(); await expect(page).toHaveURL(/\/layouts$/); await page.getByRole("button", { name: "Choose compact" }).click(); await expect(page).toHaveURL(/\/studio$/);
+  await page.getByRole("button", { name: "Continue to layouts" }).click(); await expect(page).toHaveURL(/\/layouts$/); await page.getByRole("button", { name: /^Choose/ }).first().click(); await expect(page).toHaveURL(/\/studio$/);
 }
