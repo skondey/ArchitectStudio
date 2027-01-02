@@ -9,6 +9,7 @@ import { AiError, aiReady, claudeBrief, claudeEdits, claudeSoil } from "@/ai/cla
 import { demoBrief, demoEdits, type BriefReply, type EditReply } from "@/ai/demo";
 import { runChecks } from "@/checks/run";
 import { mergeReadings, readSoilText, type AiSoil, type SoilFound } from "@/engineering/soil";
+import { alternativeName, buildAlternative, parseKey } from "@/model/alternatives";
 import { applyEdit, EditError, editSchema } from "@/model/edit";
 import { generateModel, LAYOUTS } from "@/model/generate";
 import { BUILDING_TYPES, briefSchema, emptySite, LIMITS, siteSchema, type Brief, type BuildingModel } from "@/model/schema";
@@ -100,12 +101,17 @@ export async function saveSite(id: string, version: number, site: unknown): Prom
 
 // Design ----------------------------------------------------------------------
 export async function chooseLayout(id: string, version: number, kind: string): Promise<Result<number>> {
-  const k = z.enum(LAYOUTS.map((l) => l.kind) as [BuildingModel["layout"], ...BuildingModel["layout"][]]).safeParse(kind); if (!k.success) return fail("Choose a layout.");
+  // Either one of the three plain kinds kept for older callers, or a key such as "compact.2.L" from the layouts page.
+  const k = z.enum(LAYOUTS.map((l) => l.kind) as [BuildingModel["layout"], ...BuildingModel["layout"][]]).safeParse(kind), alt = k.success ? null : parseKey(typeof kind === "string" ? kind : "");
+  if (!k.success && !alt) return fail("Choose a layout.");
   const { p, error } = await editable(id); if (error) return error;
   if (!p.brief.confirmed) return fail("Confirm your brief first.");
   if (p.version !== version) return fail(CONFLICT, "conflict");
-  try { return await save({ id, version, model: generateModel(p.brief, k.data), label: `New ${LAYOUTS.find((l) => l.kind === k.data)!.name.toLowerCase()} layout`, fromBrief: true }); }
-  catch (e) { return fail(e instanceof Error ? e.message : "That layout could not be made."); }
+  try {
+    if (k.success) return await save({ id, version, model: generateModel(p.brief, k.data), label: `New ${LAYOUTS.find((l) => l.kind === k.data)!.name.toLowerCase()} layout`, fromBrief: true });
+    const model = buildAlternative(p.brief, kind);
+    return await save({ id, version, model, label: `New layout: ${alternativeName(p.brief, kind, model)}`.slice(0, 200), fromBrief: true });
+  } catch (e) { return fail(e instanceof Error ? e.message : "That layout could not be made."); }
 }
 export async function applyEdits(id: string, version: number, edits: unknown): Promise<Result<{ version: number; model: BuildingModel }>> {
   const list = z.array(editSchema).min(1).max(60).safeParse(edits); if (!list.success) return fail("That change is not valid.");
@@ -148,13 +154,14 @@ export async function askBrief(id: string, message: string, current: Brief): Pro
   const stop = await allowance(); if (stop) return fail(stop);
   try { return done({ ...(await claudeBrief(m.data, b.data)), demo: false }); } catch (e) { if (e instanceof AiError) return fail(e.message, "error"); throw e; }
 }
-export async function askEdit(id: string, message: string, levelId: string): Promise<Result<EditReply & { demo: boolean }>> {
+export async function askEdit(id: string, message: string, levelId: string, selectedRoomId?: string | null): Promise<Result<EditReply & { demo: boolean }>> {
   const m = messageSchema.safeParse(message); if (!m.success) return fail("Write between 2 and 4,000 letters.");
   const { p, error } = await editable(id); if (error) return error;
   if (!p.model || !p.model.levels.some((l) => l.id === levelId)) return fail("That floor could not be found.");
-  if (!aiReady()) return done({ ...demoEdits(m.data, p.model, levelId), demo: true });
+  const picked = p.model.rooms.some((r) => r.id === selectedRoomId) ? selectedRoomId : null;
+  if (!aiReady()) return done({ ...demoEdits(m.data, p.model, levelId, picked), demo: true });
   const stop = await allowance(); if (stop) return fail(stop);
-  try { return done({ ...(await claudeEdits(m.data, p.model, levelId)), demo: false }); } catch (e) { if (e instanceof AiError || e instanceof EditError) return fail(e.message, "error"); throw e; }
+  try { return done({ ...(await claudeEdits(m.data, p.model, levelId, picked)), demo: false }); } catch (e) { if (e instanceof AiError || e instanceof EditError) return fail(e.message, "error"); throw e; }
 }
 
 // Files -----------------------------------------------------------------------------

@@ -1,7 +1,8 @@
 // The dashboard: all projects the user owns or was invited to.
 import Link from "next/link";
 import { ProjectActions } from "@/components/project-actions";
-import { AppHeader, PageHead, when } from "@/components/ui";
+import { AppHeader } from "@/components/app-header";
+import { PageHead, when } from "@/components/ui";
 import { currentProfile, db, requireUser } from "@/lib/supabase/server";
 
 export const metadata = { title: "Your projects" };

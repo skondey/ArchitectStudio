@@ -78,6 +78,14 @@ Press **Architect mode** in the studio. Every change is saved at once and can be
 - **Keys:** arrows nudge (Shift for bigger steps), R turns, Delete removes, Esc lets go, Ctrl+Z and Ctrl+Y undo and redo.
 - **Suggestions** are worked out on your computer and need no Claude key. Requests typed to the assistant are always shown as a preview first.
 
+## Front page, workspace and profile
+- **Front page (`/`)** is public. It shows three designs made by the real generator from one fixed sample brief (`src/lib/sample.ts`), so it is never a picture of a plan the app cannot draw. `/notes` explains privacy and the limits of the drawings. Set `NEXT_PUBLIC_CONTACT_EMAIL` to show a Contact address. Without it the Contact link opens the notes page.
+- **Three different designs:** the layouts step generates up to 180 candidates (3 layout kinds, 12 variants, 5 outline shapes), keeps those that meet the brief, and picks the three most different. It says so when fewer than three qualify.
+- **Workspace:** floor tabs with a "+" to add a floor, a Graphite or Rendered drawing style, layers that switch furniture, dimensions and labels off on screen, a tool rail in Architect mode, a status bar (pointer position, snap, grid, whether every room can be reached by a door, stage), and a Download menu that saves the drawing on screen as SVG. PDF and other files stay in the Export step.
+- **Phone:** the assistant is a button at the bottom edge that opens a sheet. Escape or the button closes it, and it closes by itself once a change is previewed.
+- **Questions, not guesses:** if a request could mean several rooms, the assistant lists them and asks. Picking a room in the drawing or the room list answers it.
+- **Vanity and makeup area** are pieces of furniture, not rooms. A vanity brings its own basin into the plumbing sheet. If you do not say which room, the assistant asks.
+- **Profile (`/account`):** picture, profession, contact details, country and units, password, email change, a download of your data and account deletion. Run `npx supabase migration up` to add the profile columns. Restart the local database (`npm run db:stop`, then `npm run db:start`) to load the email-change template.
 ## Put it online with Supabase and Vercel
 
 1. Create a Supabase project. Run `npx supabase login`, `npx supabase link`, then `npx supabase db push`.

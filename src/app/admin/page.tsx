@@ -1,7 +1,8 @@
 // Admin: people who use the app. Admins never see anyone's designs here.
 import Link from "next/link";
 import { PersonActions } from "@/components/account-forms";
-import { AppHeader, PageHead, when } from "@/components/ui";
+import { AppHeader } from "@/components/app-header";
+import { PageHead, when } from "@/components/ui";
 import { db, requireAdmin } from "@/lib/supabase/server";
 
 export const metadata = { title: "Admin" };

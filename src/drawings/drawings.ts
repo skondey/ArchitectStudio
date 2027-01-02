@@ -23,7 +23,7 @@ const m2 = (n: number, u: Units) => areaText(n, u);
 const len = (n: number, u: Units) => lengthText(n, u);
 export const FACE_NAMES: Record<Face, string> = { N: "North", S: "South", E: "East", W: "West" };
 
-const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const shiftAcross = (g: { x1: number; y1: number; x2: number; y2: number }, d: number) => (isHorizontal(g) ? { ...g, y1: g.y1 + d, y2: g.y2 + d } : { ...g, x1: g.x1 + d, x2: g.x2 + d });
 const size2 = (r: { w: number; d: number }, u: Units) => sizeText(r.w, r.d, u);
 export function floorPlan(m: BuildingModel, levelId: string, highlight?: string, u: Units = "metric", rendered = false): Drawing {
   const ix = indexModel(m), level = ix.levels.get(levelId)!, rooms = ix.byLevel.get(levelId)!, s: Shape[] = [];
@@ -43,17 +43,20 @@ export function floorPlan(m: BuildingModel, levelId: string, highlight?: string,
     }
     if (r.role === "lift") s.push({ t: "line", x1: r.x, y1: r.y, x2: r.x + r.w, y2: r.y + r.d, stroke: "faint", sw: 0.03 }, { t: "line", x1: r.x + r.w, y1: r.y, x2: r.x, y2: r.y + r.d, stroke: "faint", sw: 0.03 });
   }
-  for (const f of furnish(m, ix, level)) s.push({ t: "rect", x: f.x, y: f.y, w: f.w, h: f.d, fill: f.kind === "rug" ? "shared" : f.kind === "white" ? "paper" : "furniture", ...(rendered && f.color ? { paint: shade(f.color, 1.25) } : {}), stroke: "faint", sw: 0.02, through: true });
+  for (const f of furnish(m, ix, level)) s.push({ layer: "furniture", t: "rect", x: f.x, y: f.y, w: f.w, h: f.d, fill: f.kind === "rug" ? "shared" : f.kind === "white" ? "paper" : "furniture", ...(rendered && f.color ? { paint: shade(f.color, 1.25) } : {}), stroke: "faint", sw: 0.02, through: true });
   if (highlight && ix.rooms.get(highlight)?.levelId === levelId) { const r = ix.rooms.get(highlight)!; s.push({ t: "rect", x: r.x, y: r.y, w: r.w, h: r.d, fill: "none", stroke: "accent", sw: 0.3 }); }
   const walls = wallLines(m, ix, level);
-  for (const w of walls.inside) s.push({ t: "line", ...w.seg, stroke: "ink", sw: 0.12 });
-  for (const w of walls.outside) s.push({ t: "line", ...w.seg, stroke: "ink", sw: 0.3 });
+  // Walls are two graphite lines with a pale fill between them. The ink is laid first everywhere so corners and T-joins merge.
+  const reach = (g: { x1: number; y1: number; x2: number; y2: number }, e: number) => (isHorizontal(g) ? { ...g, x1: Math.min(g.x1, g.x2) - e, x2: Math.max(g.x1, g.x2) + e } : { ...g, y1: Math.min(g.y1, g.y2) - e, y2: Math.max(g.y1, g.y2) + e });
+  const WALL_IN = 0.16, WALL_OUT = 0.32, OUTLINE = 0.05;
+  for (const [set, th] of [[walls.inside, WALL_IN], [walls.outside, WALL_OUT]] as const) for (const w of set) s.push({ t: "line", ...reach(w.seg, (th + OUTLINE) / 2), stroke: "ink", sw: th + OUTLINE * 2 });
+  for (const [set, th] of [[walls.inside, WALL_IN], [walls.outside, WALL_OUT]] as const) for (const w of set) s.push({ t: "line", ...reach(w.seg, th / 2), stroke: "poche", sw: th });
   for (const o of m.openings) {
     if (o.levelId !== levelId) continue;
     const g = openingSegment(m, ix, o); if (!g) continue;
-    const out = o.other.startsWith("out:") || o.other === "court", t = out ? 0.32 : 0.16;
-    if (o.kind === "window") { s.push({ t: "line", ...g, stroke: "paper", sw: 0.2 }, { t: "line", ...g, stroke: "ink", sw: 0.04, id: o.id }); continue; }
-    s.push({ t: "line", ...g, stroke: "shared", sw: t });
+    const out = o.other.startsWith("out:") || o.other === "court", t = (out ? WALL_OUT : WALL_IN) + OUTLINE * 2 + 0.02;
+    if (o.kind === "window") { s.push({ t: "line", ...g, stroke: "floor", sw: t }, ...[-1, 0, 1].map((k): Shape => ({ t: "line", ...shiftAcross(g, k * (t / 2 - 0.02)), stroke: "ink", sw: k === 0 ? 0.03 : 0.035, ...(k === 0 ? { id: o.id } : {}) }))); continue; }
+    s.push({ t: "line", ...g, stroke: "floor", sw: t });
     if (o.kind === "passage") continue;
     const room = ix.rooms.get(o.roomId)!, w = segmentLength(g), leaves = w > 1.3 ? 2 : 1, leaf = w / leaves;
     // Doors are drawn opening into the room.
@@ -67,7 +70,7 @@ export function floorPlan(m: BuildingModel, levelId: string, highlight?: string,
       if (leaves === 2) s.push({ t: "line", x1: g.x1, y1: g.y2, x2: g.x1 + dir * leaf, y2: g.y2, stroke: "ink", sw: 0.05 }, { t: "arc", cx: g.x1, cy: g.y2, r: leaf, from: -90, to: dir > 0 ? 0 : -180, stroke: "ink", sw: 0.03 });
     }
   }
-  for (const r of rooms) if (r.role !== "stair" && r.role !== "lift") label(s, upper(r.name.includes(": ") ? r.name.split(": ")[1] : r.name), r.w * r.d > 3 ? [size2(r, u), m2(area(r), u)] : null, r.x, r.y, r.w, r.d);
+  for (const r of rooms) if (r.role !== "stair" && r.role !== "lift") label(s, (r.name.includes(": ") ? r.name.split(": ")[1] : r.name).toUpperCase(), r.w * r.d > 3 ? [size2(r, u), m2(area(r), u)] : null, r.x, r.y, r.w, r.d);
   const ext = level.index === 0 ? m.outside : [];
   const x0 = Math.min(0, ...ext.map((o) => o.x)), y0 = Math.min(0, ...ext.map((o) => o.y)), x1 = Math.max(level.width, ...ext.map((o) => o.x + o.w)), y1 = Math.max(level.depth, ...ext.map((o) => o.y + o.d));
   // Wall-to-wall lengths along the south and west edges, then the overall size.
@@ -82,7 +85,17 @@ export function floorPlan(m: BuildingModel, levelId: string, highlight?: string,
   const sum = (id: string) => (ix.byLevel.get(id) ?? []).reduce((n, r) => n + area(r), 0), above = m.levels.filter((l) => l.index >= 0), here = sum(level.id), whole = above.reduce((n, l) => n + sum(l.id), 0), ground = m.levels.find((l) => l.index === 0);
   const facts: [string, string][] = [[`${level.name} area`, m2(here, u)], ["All floors above ground", m2(whole, u)], ...(ground ? [["Ground floor footprint", m2(sum(ground.id), u)] as [string, string]] : [])];
   facts.forEach(([k, v], i) => s.push({ t: "text", x: 0, y: y1 + T * 6.4 + i * T * 1.3, text: `${k}: ${v}`, size: T * 0.9, bold: i === 0, tone: i === 0 ? "ink" : "muted" }));
-  return { title: `${level.name} plan`, alt: `${level.name} plan with ${rooms.length} spaces, ${len(level.width, u)} by ${len(level.depth, u)}. Each room shows its size and area.`, x: x0 - pad, y: y0 - T, w: x1 - x0 + pad + T * 4.4, h: y1 - y0 + T * 8 + facts.length * T * 1.3, shapes: s };
+  // Title-block line and a scale bar, so the sheet reads as a drawing and the size can be checked by eye.
+  const sheetNo = "A-10" + (m.levels.slice().sort((a, b) => a.index - b.index).findIndex((l) => l.id === level.id) + 1), by = y1 + T * 6.4 + facts.length * T * 1.3 + T * 0.4;
+  const sheetLine = `${sheetNo} · ${level.name.toUpperCase()} PLAN · DIMENSIONS IN ${u === "imperial" ? "FEET AND INCHES" : "METRES"} · CONCEPT, NOT FOR CONSTRUCTION`;
+  s.push({ layer: "labels", t: "text", x: 0, y: by, text: sheetLine, size: T * 0.6, tone: "muted" });
+  const marks = u === "imperial" ? [0, 5, 10, 20] : [0, 1, 3, 5], unit = u === "imperial" ? 0.3048 : 1, sy = by + T * 1.3;
+  marks.forEach((v, i) => {
+    const a = v * unit, b = marks[i + 1] === undefined ? a : marks[i + 1] * unit;
+    if (b > a) s.push({ t: "rect", x: a, y: sy, w: b - a, h: T * 0.25, fill: i % 2 === 0 ? "ink" : "paper", stroke: "ink", sw: 0.02 });
+    s.push({ layer: "labels", t: "text", x: a, y: sy + T * 1.0, text: String(v) + (i === marks.length - 1 ? (u === "imperial" ? " ft" : " m") : ""), size: T * 0.6, tone: "muted", anchor: "middle" });
+  });
+  return { title: `${level.name} plan`, alt: `${level.name} plan with ${rooms.length} spaces, ${len(level.width, u)} by ${len(level.depth, u)}. Each room shows its size and area.`, x: x0 - pad, y: y0 - T, w: Math.max(x1 - x0 + pad + T * 4.4, sheetLine.length * T * 0.6 * 0.62 + pad), h: y1 - y0 + T * 10.8 + facts.length * T * 1.3, shapes: s };
 }
 
 /** Name for the covered space in front of a room. */

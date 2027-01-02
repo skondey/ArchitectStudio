@@ -1,0 +1,90 @@
+/* Account page. Uses only the shared colour variables, so the site-wide look applies here too. */
+.acct { overflow-x: clip; }
+.acct-top { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.acct-back { align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px; color: var(--link); font-weight: 600; font-size: 15px; text-decoration: none; }
+.acct-back:hover { text-decoration: underline; }
+.acct-title { font-family: var(--serif, Georgia, "Times New Roman", serif); font-weight: 500; font-size: clamp(30px, 6vw, 46px); line-height: 1.08; letter-spacing: -.01em; color: var(--ink); text-wrap: balance; overflow-wrap: anywhere; }
+
+.acct-grid { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.acct-side, .acct-panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.acct-side { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+.acct-who { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); min-width: 0; }
+.acct-who > div { display: flex; flex-direction: column; min-width: 0; }
+.acct-side ul { list-style: none; display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; }
+.acct-side a, .acct-side button { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 14px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: 500 15px var(--font), Arial, sans-serif; text-decoration: none; text-align: left; cursor: pointer; white-space: nowrap; }
+.acct-side a:hover, .acct-side button:hover { background: var(--bg); }
+.acct-side a[aria-current="page"] { background: var(--tint); color: var(--tint-ink); font-weight: 600; }
+.acct-side button { color: var(--muted); }
+
+.acct-panel-head { padding: 22px 26px 18px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.acct-panel-head h2 { font-family: var(--serif, Georgia, "Times New Roman", serif); font-weight: 500; font-size: 24px; color: var(--ink); }
+.acct-panel-head p { color: var(--muted); font-size: 15px; }
+.acct-body { padding: 24px 26px 28px; display: flex; flex-direction: column; gap: 26px; min-width: 0; }
+
+.acct-form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.acct-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.acct-field > label, .acct-choices legend { font-size: 14px; font-weight: 600; color: var(--ink); }
+.acct-opt { font-weight: 400; color: var(--muted); }
+.acct-hint { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.acct-note { font-size: 14px; padding: 12px 14px; border-radius: 8px; background: var(--tint); color: var(--tint-ink); overflow-wrap: anywhere; }
+.acct-two, .acct-three { display: grid; gap: 16px; }
+.acct-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.acct-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.acct-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.acct-foot > .btn { margin-left: auto; }
+.acct-msg { flex: 1 1 200px; min-width: 0; }
+.acct-avatar-side .acct-msg { flex: none; }
+.acct-msg p { font-size: 14px; padding: 8px 12px; border-radius: 6px; }
+.acct-ok { background: var(--pass); color: var(--pass-ink); }
+.acct-bad { background: var(--fail); color: var(--fail-ink); }
+.acct-wait { color: var(--muted); padding-left: 0; }
+.acct-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+.acct-avatar { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+.acct-avatar-pic { flex: none; }
+.acct-avatar-side { display: flex; flex-direction: column; gap: 8px; flex: 1 1 260px; min-width: 0; }
+.acct-file { position: relative; overflow: hidden; }
+.acct-file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.acct-file:focus-within { outline: 3px solid var(--link); outline-offset: 2px; }
+
+.acct-choices { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.acct-choice { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.acct-choice:has(input:checked) { border-color: var(--link); background: var(--tint); color: var(--tint-ink); }
+.acct-choice:has(input:checked) .acct-hint { color: var(--tint-ink); }
+.acct-choice > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+.acct-rows { display: flex; flex-direction: column; gap: 0; }
+.acct-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px 20px; padding: 22px 0; border-bottom: 1px solid var(--line); }
+.acct-row:first-child { padding-top: 0; }
+.acct-row:last-child { border-bottom: 0; }
+.acct-row-text { flex: 1 1 280px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.acct-row-text h3 { font-size: 16px; color: var(--ink); }
+.acct-row-act { flex: none; }
+.acct-row-wide { flex: 1 1 100%; display: flex; flex-direction: column; gap: 22px; padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-width: 0; }
+.acct-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
+
+.acct-danger { display: flex; flex-direction: column; gap: 12px; margin-top: 22px; padding: 20px; border: 1px solid var(--fail-ink); border-radius: 8px; min-width: 0; }
+.acct-danger h3 { color: var(--fail-ink); font-size: 18px; }
+.acct-danger ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 15px; }
+.acct-danger li { overflow-wrap: anywhere; }
+
+@media (max-width: 860px) {
+  .acct-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .acct-side { padding: 8px; }
+  .acct-who { display: none; }
+  /* The section list becomes a row that scrolls sideways inside its own card. */
+  .acct-side ul { flex-direction: row; overflow-x: auto; gap: 6px; padding: 2px; scrollbar-width: thin; }
+  .acct-side li { flex: none; }
+  .acct-side a, .acct-side button { width: auto; }
+}
+@media (max-width: 640px) {
+  .acct-two, .acct-three { grid-template-columns: minmax(0, 1fr); }
+  .acct-panel-head { padding: 18px 18px 14px; }
+  .acct-body { padding: 18px 18px 22px; }
+  .acct-row-wide, .acct-danger { padding: 14px; }
+  .acct-foot > .btn { margin-left: 0; width: 100%; }
+  .acct-row-act, .acct-row-act .btn { width: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .acct-side a, .acct-side button, .acct-choice { transition: background-color .15s, border-color .15s; }
+}

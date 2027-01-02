@@ -4,7 +4,8 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { supabaseKey, supabaseUrl } from "./lib/env";
 
-const OPEN = ["/login", "/signup", "/forgot", "/verify", "/auth/confirm"];
+// The front page and the notes page are public. The matcher already skips static files.
+const OPEN = ["/", "/notes", "/login", "/signup", "/forgot", "/verify", "/auth/confirm"];
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
   const client = createServerClient(supabaseUrl(), supabaseKey(), {
@@ -22,11 +23,11 @@ export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   if (!data.user && !OPEN.includes(path)) {
     const url = request.nextUrl.clone();
-    url.pathname = "/login"; url.search = path === "/" ? "" : `?next=${encodeURIComponent(path)}`;
+    url.pathname = "/login"; url.search = `?next=${encodeURIComponent(path)}`;
     const to = NextResponse.redirect(url);
     for (const c of response.cookies.getAll()) to.cookies.set(c);
     return to;
   }
   return response;
 }
-export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|robots.txt).*)"] };
+export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|robots.txt|inspiration.jpg).*)"] };

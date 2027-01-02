@@ -54,7 +54,7 @@ export function readEdit(e: { type: string; args: { key: string; value: string }
 const EDIT_SYSTEM = `You turn a request to change a building into edit commands for a concept design app. Each command has a type and a list of key and value pairs. Write every value as text. Use only the ids given in the plan. All sizes are in metres; convert feet and inches. In the plan x runs east and y runs south. N is the back, S is the front, E is the right side, W is the left side.
 
 Commands and their keys (a ? means the key may be left out):
-Rooms: renameRoom roomId name | setRoomSize roomId w? d? (exact size) | resizeRoom roomId length (bigger or smaller, the neighbour gives the space) | addRoom levelId name category area? | addRoomInside hostId name category? area? (an ensuite or wardrobe carved out of a room) | moveRoom roomId nearId after(true or false) | swapRooms roomId otherId | removeRoom roomId | setRoomUse roomId category | shiftWall roomId otherId by (moves the wall between two rooms)
+Rooms: renameRoom roomId name | setRoomSize roomId w? d? (exact size) | resizeRoom roomId length (bigger or smaller, the neighbour gives the space) | addRoom levelId name category area? ensuite?(true for a bedroom that has its own bathroom: name it Bedroom or Master bedroom, give the size of the bedroom alone, and do not add the ensuite separately) | addRoomInside hostId name category? area? (an ensuite or wardrobe carved out of a room) | moveRoom roomId nearId after(true or false) | swapRooms roomId otherId | removeRoom roomId | setRoomUse roomId category | shiftWall roomId otherId by (moves the wall between two rooms)
 Building: resizeBuilding width? depth? | moveFace face(N,S,E,W) by (positive is outwards) | setShape shape(straight,L,U,T,stepped) side(N,S) depth | setRecess roomId depth open(true for an open notch, false for a porch or balcony) | addFloor | removeFloor | setFloorHeight levelId height | setRoof roof(flat,gable,hip) | setPitch pitch(rise over run, 0.1 to 1.5)
 Doors and windows: addOpening roomId other kind(door,window,passage) at? width? height? sill? style? (other is out:N, out:S, out:E, out:W or the id of the next room; at is 0 to 1 along the wall) | setOpening openingId width? height? sill? at? style? (styles: auto, casement, sliding, picture, louvre, grid, panel, glazed, plain) | removeOpening openingId
 Inside: addItem roomId kind color? (leave out x and y so the app finds a clear place) | setItem itemId color? rot?(0,90,180,270) w? d? h? | removeItem itemId | furnishRoom roomId mode(suggest,empty) | setFinish roomId surface(floor,wall) finish scope(room,floor,building)
@@ -62,7 +62,7 @@ Look: setStyle style | setOutside part(wall,accent,roof,frame,door) finish
 
 Categories: ${SPACE_CATEGORIES.join(", ")}.
 Styles: ${Object.entries(STYLES).map(([k, v]) => `${k} (${v.about})`).join(" ")}
-Furniture kinds: ${ITEM_KINDS.map((k) => `${k} = ${CATALOG[k].name}`).join(", ")}. Colours: oat, grey, charcoal, sage, forest, blue, rust, ochre, blush, oak, walnut, white, black.
+A makeup area, vanity or dressing table is a piece of furniture, never a room: use addItem with kind vanity (in a bathroom or ensuite) or dresser (in a bedroom). If the user does not say which room, use selectedRoom when it is set. When several rooms fit the words (for example three bedrooms) and selectedRoom is not set, or the request could mean more than one thing, ask one short question in the reply naming the choices, set no edits, and set ask to true. Furniture kinds: ${ITEM_KINDS.map((k) => `${k} = ${CATALOG[k].name}`).join(", ")}. Colours: oat, grey, charcoal, sage, forest, blue, rust, ochre, blush, oak, walnut, white, black.
 Floor finishes: ${FLOOR_IDS.join(", ")}. Wall finishes: ${WALL_IDS.join(", ")}.
 Outside finishes: ${Object.entries(PART_FINISHES).map(([p, f]) => `${p}: ${Object.keys(f).join(", ")}`).join("; ")}.
 
@@ -107,23 +107,23 @@ export async function claudeBrief(message: string, current: Brief | null): Promi
   return { brief: parsed.data, reply: o.reply.slice(0, 1000), questions: text(o.questions, 2) };
 }
 
-export async function claudeEdits(message: string, m: BuildingModel, levelId: string): Promise<EditReply> {
+export async function claudeEdits(message: string, m: BuildingModel, levelId: string, selectedRoomId?: string | null): Promise<EditReply> {
   // Only the floor in view is described in full, so large towers stay affordable.
   const ix = indexModel(m), view = ix.levels.get(levelId)!;
   const plan = {
     nested: m.rooms.filter((r) => r.within && r.levelId === levelId).map((r) => ({ id: r.id, name: r.name, insideRoom: r.within })),
-    floors: m.levels.map((l) => ({ id: l.id, name: l.name, height: l.height })), roof: m.roof, floorInView: levelId,
+    floors: m.levels.map((l) => ({ id: l.id, name: l.name, height: l.height })), roof: m.roof, floorInView: levelId, selectedRoom: m.rooms.find((r) => r.id === selectedRoomId)?.id ?? null,
     rooms: m.rooms.filter((r) => r.levelId === levelId).map((r) => ({ id: r.id, name: r.name, use: r.category, role: r.role, strip: r.strip, length: roomLength(r), area: Math.round(area(r) * 10) / 10, inFlat: r.unit !== null, insideRoom: r.within })),
     openings: m.openings.filter((o) => o.levelId === levelId).map((o) => ({ id: o.id, kind: o.kind, room: o.roomId, width: o.width, height: o.height, sill: o.sill, other: o.other })),
     size: { width: view.width, depth: view.depth }, style: m.style, furniture: itemsOn(m, ix, view).filter((i) => ix.rooms.get(i.roomId)?.category !== "wet").slice(0, 150).map((i) => ({ id: i.id, kind: i.kind, room: i.roomId })),
   };
-  const o = await ask(EDIT_SYSTEM, `Plan:\n${JSON.stringify(plan)}\n\nRequest:\n${message}`, z.object({ reply: z.string(), edits: z.array(z.object({ type: z.enum(EDIT_TYPES), args: z.array(z.object({ key: z.string(), value: z.string() })) })), view: z.enum(VIEW_IDS).nullable().describe("Set when the user only wants to look at a drawing, for example the plumbing or the front. Otherwise null.") }));
+  const o = await ask(EDIT_SYSTEM, `Plan:\n${JSON.stringify(plan)}\n\nRequest:\n${message}`, z.object({ reply: z.string(), ask: z.boolean().optional().describe("True when the reply is a question and no edits are returned"), edits: z.array(z.object({ type: z.enum(EDIT_TYPES), args: z.array(z.object({ key: z.string(), value: z.string() })) })), view: z.enum(VIEW_IDS).nullable().describe("Set when the user only wants to look at a drawing, for example the plumbing or the front. Otherwise null.") }));
   const edits: Edit[] = [];
   // One command that does not fit is left out and named, so the rest still helps.
   let trial = m, problem = "", skipped = 0;
   for (const e of o.edits.slice(0, MAX_EDITS)) { const ok = readEdit(e); if (!ok) { skipped++; continue; } try { trial = applyEdit(trial, ok).model; edits.push(ok); } catch (err) { if (!(err instanceof EditError)) throw err; skipped++; problem ||= err.message; } }
   if (skipped && !edits.length) throw new AiError(problem || "The assistant's answer could not be used. Please try wording it differently.");
-  return { edits, reply: `${o.reply.slice(0, 1000)}${skipped ? ` ${skipped} part${skipped > 1 ? "s" : ""} of this could not be done. ${problem}`.trimEnd() : ""}`, ...(o.view ? { view: o.view } : {}) };
+  return { edits, reply: `${o.reply.slice(0, 1000)}${skipped ? ` ${skipped} part${skipped > 1 ? "s" : ""} of this could not be done. ${problem}`.trimEnd() : ""}`, ...(o.view ? { view: o.view } : {}), ...(o.ask && !edits.length ? { ask: true as const } : {}) };
 }
 
 // Ground reports -------------------------------------------------------------------------------------

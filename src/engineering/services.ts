@@ -5,7 +5,7 @@
 // rule of the local code are for the engineers to set. Nothing here is a design.
 import { area, isHorizontal, openingSegment, round, segmentLength, type ModelIndex } from "@/model/geometry";
 import { hotClimate } from "@/model/regions";
-import type { BuildingModel, Room, Site } from "@/model/schema";
+import type { BuildingModel, Item, Room, Site } from "@/model/schema";
 
 export type Pt = [number, number];
 export type FixtureKind = "WC" | "Basin" | "Shower" | "Bath" | "Sink" | "Washer";
@@ -25,7 +25,12 @@ export interface Plumbing {
 const length = (p: Pt[]) => p.slice(1).reduce((n, q, i) => n + Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]), 0);
 
 /** Which fixtures a room usually has, from its use and its name. */
-export function fixturesFor(r: Room): FixtureKind[] {
+export function fixturesFor(r: Room, items: readonly Pick<Item, "roomId" | "kind">[] = []): FixtureKind[] {
+  const own = fixturesIn(r);
+  // A vanity unit placed in a room brings its own basin.
+  return items.some((i) => i.roomId === r.id && i.kind === "vanity") ? [...own, "Basin"] : own;
+}
+function fixturesIn(r: Room): FixtureKind[] {
   const n = r.name.toLowerCase(), a = area(r);
   if (r.category === "wet") {
     if (/half|powder|cloak|toilet|wc|lavatory/.test(n) && a < 8) return ["WC", "Basin"];
@@ -44,7 +49,7 @@ export function designPlumbing(m: BuildingModel, ix: ModelIndex): Plumbing {
   const levels = [...m.levels].filter((l) => l.index >= 0).sort((a, b) => a.index - b.index);
   const inset = (r: Room, x: number, y: number): Pt => [Math.min(r.x + r.w - 0.3, Math.max(r.x + 0.3, x)), Math.min(r.y + r.d - 0.3, Math.max(r.y + 0.3, y))];
   for (const l of levels) {
-    const rooms = (ix.byLevel.get(l.id) ?? []).filter((r) => fixturesFor(r).length), groups: Room[][] = [];
+    const rooms = (ix.byLevel.get(l.id) ?? []).filter((r) => fixturesFor(r, m.furniture).length), groups: Room[][] = [];
     for (const r of rooms) { const g = groups.find((g) => g.some((o) => Math.hypot(o.x + o.w / 2 - (r.x + r.w / 2), o.y + o.d / 2 - (r.y + r.d / 2)) <= 7 && (o.unit === r.unit))); if (g) g.push(r); else groups.push([r]); }
     for (const g of groups) {
       const cx = g.reduce((n, r) => n + r.x + r.w / 2, 0) / g.length, cy = g.reduce((n, r) => n + r.y + r.d / 2, 0) / g.length;
@@ -58,7 +63,7 @@ export function designPlumbing(m: BuildingModel, ix: ModelIndex): Plumbing {
       }
       const riser = out.risers[out.stacks.indexOf(stack)] ?? out.risers[0];
       for (const r of g) {
-        const kinds = fixturesFor(r);
+        const kinds = fixturesFor(r, m.furniture);
         // Fixtures stand along the wall that is nearest the stack.
         const dl = Math.abs(stack.x - r.x), dr = Math.abs(stack.x - (r.x + r.w)), dt = Math.abs(stack.y - r.y), db = Math.abs(stack.y - (r.y + r.d)), best = Math.min(dl, dr, dt, db);
         const alongX = best === dt || best === db, fixed = best === dt ? r.y + 0.35 : best === db ? r.y + r.d - 0.35 : best === dl ? r.x + 0.35 : r.x + r.w - 0.35;
@@ -74,7 +79,7 @@ export function designPlumbing(m: BuildingModel, ix: ModelIndex): Plumbing {
           out.pipes.push(feed("cold", 0.1));          if (HOT[kind]) out.pipes.push(feed("hot", 0.2));
         });
       }
-      if (g.some((r) => fixturesFor(r).some((k) => HOT[k]))) out.heaters.push({ levelId: l.id, x: round(riser.x + 0.45, 2), y: round(riser.y + 0.45, 2) });
+      if (g.some((r) => fixturesFor(r, m.furniture).some((k) => HOT[k]))) out.heaters.push({ levelId: l.id, x: round(riser.x + 0.45, 2), y: round(riser.y + 0.45, 2) });
     }
   }
   const g0 = levels[0];

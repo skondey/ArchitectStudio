@@ -13,7 +13,7 @@ export const editSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("renameRoom"), roomId: id, name: z.string().trim().min(1).max(60) }),
   z.object({ type: z.literal("resizeRoom"), roomId: id, length: z.number().min(1).max(200) }),
   z.object({ type: z.literal("swapRooms"), roomId: id, otherId: id }),
-  z.object({ type: z.literal("addRoom"), levelId: id, name: z.string().trim().min(1).max(60), category: z.enum(SPACE_CATEGORIES), area: z.number().min(2).max(2000).optional() }),
+  z.object({ type: z.literal("addRoom"), levelId: id, name: z.string().trim().min(1).max(60), category: z.enum(SPACE_CATEGORIES), area: z.number().min(2).max(2000).optional(), /** Also carve an ensuite out of the new room. The area is then the bedroom alone. */ ensuite: z.boolean().optional() }),
   /** A room carved out of another room, such as an ensuite in a bedroom. */
   z.object({ type: z.literal("addRoomInside"), hostId: id, name: z.string().trim().min(1).max(60), category: z.enum(SPACE_CATEGORIES).optional(), area: z.number().min(1).max(200).optional() }),
   /** Moves the wall between two side-by-side rooms. The first room grows by this many metres, the second shrinks. */
@@ -175,7 +175,37 @@ function carryFurniture(before: BuildingModel, m: BuildingModel, warnings: strin
   if (lost.length) warnings.push(`No longer fits and was taken out: ${lost.slice(0, 4).join(", ")}${lost.length > 4 ? ` and ${lost.length - 4} more` : ""}.`);
 }
 
+/**
+ * A bedroom that comes with its own bathroom: the room first, then an ensuite carved out of it.
+ * The bedroom keeps the size asked for once the ensuite is taken out of it. Making space for it still comes
+ * from the other rooms on that side of the floor, as for any new room, and the preview says how much.
+ */
+function addWithEnsuite(source: BuildingModel, edit: Extract<Edit, { type: "addRoom" }>): EditResult {
+  const bedroom = sizeFor(edit.name, edit.area), suite = sizeFor("Ensuite");
+  if (!source.levels.some((l) => l.id === edit.levelId)) throw new EditError("That floor no longer exists.");
+  let total = bedroom + suite, last: EditResult | undefined;
+  // The room is made big enough that it still has its full size after the ensuite is taken out of it.
+  // The second pass corrects for an ensuite that comes out larger than its typical size.
+  for (let pass = 0; pass < 2; pass++) {
+    const first = applyEdit(source, { ...edit, ensuite: false, area: total });
+    const added = first.model.rooms.find((r) => !source.rooms.some((s) => s.id === r.id));
+    if (!added) throw new EditError("The room could not be added.");
+    added.target = bedroom;
+    let second: EditResult;
+    try { second = applyEdit(first.model, { type: "addRoomInside", hostId: added.id, name: "Ensuite", area: suite }); }
+    catch (e) { if (e instanceof EditError) throw new EditError(`${edit.name} could not be given an ensuite. ${e.message}`); throw e; }
+    const host = second.model.rooms.find((r) => r.id === added.id), inner = second.model.rooms.find((r) => r.within === added.id);
+    last = { model: second.model, changes: [...first.changes, ...second.changes], warnings: [...first.warnings, ...second.warnings] };
+    if (!host || !inner || area(host) >= bedroom * 0.97) break;
+    total = bedroom + area(inner);
+  }
+  // Say plainly when neighbours pay for the new room, and what would avoid it.
+  const lost = source.rooms.filter((s) => s.role === "room" && !s.within).map((s) => ({ s, n: last!.model.rooms.find((x) => x.id === s.id) })).filter((x) => x.n && area(x.n) < area(x.s) * 0.88);
+  if (lost.length) last!.warnings.unshift(`The new room takes space from its neighbours: ${lost.slice(0, 3).map((x) => `${x.s.name} goes from ${round(area(x.s), 1)} to ${round(area(x.n!), 1)} m²`).join(", ")}${lost.length > 3 ? " and others" : ""}. To keep them their size, add it on another floor, or make the house wider first.`);
+  return last!;
+}
 export function applyEdit(source: BuildingModel, edit: Edit): EditResult {
+  if (edit.type === "addRoom" && edit.ensuite) return addWithEnsuite(source, edit);
   const m = structuredClone(source);
   const changes: string[] = [], warnings: string[] = [];
   const room = (rid: string) => { const r = m.rooms.find((x) => x.id === rid); if (!r) throw new EditError("That room no longer exists."); return r; };

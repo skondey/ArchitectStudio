@@ -60,11 +60,23 @@ export function assignFloors(b: Brief): FloorPlan[] {
   return floors;
 }
 
+/** Small seeded random source (mulberry32), so a variant number always gives the same plan. */
+function seeded(seed: number) {
+  return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+/** A number from 0 to 1 that depends only on the variant and the keys, never on call order. */
+function noise(variant: number, ...keys: string[]) {
+  let h = 2166136261;
+  for (const ch of `${variant}|${keys.join("|")}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return seeded(h)();
+}
+
 interface Slot { strip: string; start: number; length: number; depth: number; vertical: boolean; fixed: number }
 interface Placed { item: Item; slot: Slot; length: number; offset: number }
 
-/** Shares rooms between slots, then stretches each slot's rooms to fill it exactly. */
-function pack(items: Item[], slots: Slot[], back: (i: Item, s: Slot) => number): Placed[] | null {
+/** Shares rooms between slots, then stretches each slot's rooms to fill it exactly.
+ *  A variant above 0 nudges slot costs, the order of room kinds and the entrance position, so the rooms end up arranged differently. */
+function pack(items: Item[], slots: Slot[], back: (i: Item, s: Slot) => number, variant = 0): Placed[] | null {
   /** Length a room needs in a slot, allowing for the porch or veranda in front of it. */
   const long = (i: Item, s: Slot) => i.area / Math.min(s.depth - back(i, s), !s.vertical && isSmall(i) ? smallDepth(i) : Infinity);
   const usable = slots.filter((s) => s.length > EPS);
@@ -80,7 +92,7 @@ function pack(items: Item[], slots: Slot[], back: (i: Item, s: Slot) => number):
       const w = Math.max(MIN_WIDTH, long(item, s) * Math.min(scale, 1.3)), deep = s.depth - back(item, s);
       const aspect = Math.max(w / deep, deep / w);
       const over = Math.max(0, need(s) * Math.min(scale, 1.3) + w - s.length) / s.length;
-      const c = over * 40 + (aspect - 1) + (item.role === "entrance" && s.strip !== "S" ? 100 : 0) + (back(item, usable[0]) && s !== usable[0] ? 2.5 : 0) + need(s) / s.length;
+      const c = over * 40 + (aspect - 1) + (item.role === "entrance" && s.strip !== "S" ? 100 : 0) + (back(item, usable[0]) && s !== usable[0] ? 2.5 : 0) + need(s) / s.length + (variant ? noise(variant, "side", item.category, s.strip) * 4 + noise(variant, "slot", item.name, s.strip) * 1.5 : 0);
       if (c < cost) { cost = c; best = s; }
     }
     demand.get(best!)!.push(item);
@@ -94,7 +106,8 @@ function pack(items: Item[], slots: Slot[], back: (i: Item, s: Slot) => number):
       const spare = list.length ? s.length - sum * 1.12 : s.length;
       if (spare >= 1.8 || !list.length) list.push({ name: "Flexible room", category: "flexible", area: Math.max(spare, MIN_WIDTH) * s.depth, stepFree: false, spaceId: null, bedrooms: 0, role: "room" });
     }
-    const order = [...list].sort((a, b) => rank(a) - rank(b));
+    const order = [...list].sort((a, b) => rank(a, variant) - rank(b, variant));
+    if (variant && noise(variant, "flip", s.strip) > 0.5) order.reverse();
     const raw = order.map((i) => Math.max(MIN_WIDTH, long(i, s)));
     const k = s.length / raw.reduce((a, b) => a + b, 0);
     if (Math.min(...raw) * k < 0.9) return null;
@@ -108,7 +121,12 @@ function pack(items: Item[], slots: Slot[], back: (i: Item, s: Slot) => number):
   return out;
 }
 const ORDER: Room["category"][] = ["circulation", "living", "kitchen", "retail", "assembly", "teaching", "care", "work", "dwelling", "sleeping", "flexible", "wet", "service", "storage", "parking", "outdoor"];
-const rank = (i: Item) => (i.role === "entrance" ? -1 : ORDER.indexOf(i.category));
+/** Where a room sits along its strip. Variant 0 keeps the entrance first and the kinds in the order above. */
+const rank = (i: Item, variant = 0) => {
+  if (!variant) return i.role === "entrance" ? -1 : ORDER.indexOf(i.category);
+  if (i.role === "entrance") return [-1, ORDER.length / 2, ORDER.length + 1][Math.floor(noise(variant, "entrance") * 3)];
+  return ORDER.indexOf(i.category) * 0.3 + noise(variant, "order", i.category) * ORDER.length;
+};
 
 /** Where the front steps back. People arrive under cover, sit outside in the
  *  shade and get a balcony with the main bedroom, so the front has depth. */
@@ -130,7 +148,7 @@ function storeyHeight(b: Brief, floor: FloorPlan) {
   return ["house", "apartments", "hotel"].includes(b.buildingType) ? 3.2 : 3.6;
 }
 
-function build(b: Brief, floors: FloorPlan[], kind: LayoutKind, shape: Shape): Candidate | null {
+function build(b: Brief, floors: FloorPlan[], kind: LayoutKind, shape: Shape, variant: number): Candidate | null {
   const { north, south, corridor } = shape;
   const court = kind === "courtyard";
   const depth = court ? north + corridor + shape.courtDepth + corridor + south : north + corridor + south;
@@ -165,6 +183,8 @@ function build(b: Brief, floors: FloorPlan[], kind: LayoutKind, shape: Shape): C
   const bandW = band.map((w, i) => round(width[i] - block[i], 2));
   if (Math.max(...width) > 400) return null;
   const stair2x = second ? round(Math.floor((Math.min(...bandW) - stairW) * 10) / 10, 2) : 0;
+  // Some variants put a single stair core in the middle of the back strip instead of at one end, so the corridor serves two wings.
+  const mid = variant > 0 && levelsTotal > 1 && !second && noise(variant, "core") > 0.5 ? near1(Math.max(0, (Math.min(...bandW) - coreW) / 2)) : 0, coreX = mid >= 2 * MIN_WIDTH ? mid : 0;
 
   let counter = 1;
   const nid = (p: string) => `${p}${counter++}`;
@@ -187,8 +207,8 @@ function build(b: Brief, floors: FloorPlan[], kind: LayoutKind, shape: Shape): C
       add({ name, category: "circulation", x, y, w, d, strip, role, stepFree: role !== "stair", spaceId: null, target: null, unit: null, setback: 0, within: null });
 
     const W = bandW[i], y2 = depth - south;
-    if (stairW) fixed("Stair 1", "stair", "core", 0, 0, stairW, north);
-    if (liftW) fixed(lifts > 1 ? `Lifts (${lifts})` : "Lift", "lift", "core", stairW, 0, liftW, north);
+    if (stairW) fixed("Stair 1", "stair", "core", coreX, 0, stairW, north);
+    if (liftW) fixed(lifts > 1 ? `Lifts (${lifts})` : "Lift", "lift", "core", coreX + stairW, 0, liftW, north);
     if (second) fixed("Stair 2", "stair", "core", stair2x, 0, stairW, north);
     if (court) {
       fixed("Corridor north", "corridor", "corridor", 0, north, W, corridor);
@@ -200,10 +220,11 @@ function build(b: Brief, floors: FloorPlan[], kind: LayoutKind, shape: Shape): C
     const slot = (strip: string, start: number, length: number, d: number, vertical = false, at = 0): Slot => ({ strip, start: round(start), length: round(length), depth: d, vertical, fixed: at });
     const slots: Slot[] = [slot("S", 0, W, south, false, y2)];
     if (second) slots.push(slot("N1", coreW, stair2x - coreW, north), slot("N2", stair2x + stairW, W - stair2x - stairW, north));
+    else if (coreX) slots.push(slot("N1", 0, coreX, north), slot("N2", coreX + coreW, W - coreX - coreW, north));
     else slots.push(slot("N1", coreW, W - coreW, north));
     if (court) slots.push(slot("W", north + corridor, shape.courtDepth, side, true, 0), slot("E", north + corridor, shape.courtDepth, side, true, W - side));
     if (slots.some((s) => s.length > EPS && s.length < MIN_WIDTH)) return null;
-    const back = (item: Item, s: Slot) => setback(b, kind, floor, item, s), placed = pack(normal[i], slots, back);
+    const back = (item: Item, s: Slot) => setback(b, kind, floor, item, s), placed = pack(normal[i], slots, back, variant);
     if (!placed) return null;
     for (const p of placed) {
       const sb = back(p.item, p.slot);
@@ -213,7 +234,7 @@ function build(b: Brief, floors: FloorPlan[], kind: LayoutKind, shape: Shape): C
       if (ratio < 0.905 && p.item.role === "room") short++;
       penalty += Math.abs(Math.log(ratio)) * 2 + (ratio < 0.92 && p.item.role === "room" ? 4 : 0) + Math.max(0, aspect - 1.6) ** 1.5 * (["living", "kitchen", "sleeping", "teaching"].includes(p.item.category) ? 3 : 1) + (p.item.category === "flexible" ? 1 : 0);
       const base = { name: p.item.name, category: p.item.category, ...rect, strip: p.slot.strip, role: p.item.role, stepFree: p.item.stepFree, spaceId: p.item.spaceId, target: p.item.role === "room" && p.item.spaceId ? p.item.area : null, unit: null, setback: sb, within: null };
-      if (p.item.category === "dwelling") splitFlat(add, base, p.item, p.slot, nid("U"), floor.index >= 0 && !p.slot.vertical);
+      if (p.item.category === "dwelling") splitFlat(add, base, p.item, p.slot, nid("U"), floor.index >= 0 && !p.slot.vertical, variant > 0 && noise(variant, "flat", p.slot.strip, p.item.name) > 0.5);
       else if (isSmall(p.item) && !p.slot.vertical && !sb && base.d - up1(Math.max(1.8, p.item.area / base.w)) >= 1.2) {
         // The room keeps a sensible depth at the outside wall. The rest of the strip is a lobby by the corridor.
         const dn = up1(Math.max(1.8, p.item.area / base.w)), lobbyD = round(base.d - dn, 2), front = p.slot.strip === "S";
@@ -271,7 +292,7 @@ type NewRoom = Omit<Room, "id" | "levelId" | keyof typeof FRESH>;
 export const floorName = (i: number) => (i === 0 ? "Ground floor" : i < 0 ? (i === -1 ? "Basement" : `Basement ${-i}`) : `Floor ${i}`);
 
 /** Divides one flat into rooms. The hall touches the corridor and every other room. */
-function splitFlat(add: (r: NewRoom) => Room, base: NewRoom, item: Item, slot: Slot, unit: string, balcony: boolean) {
+function splitFlat(add: (r: NewRoom) => Room, base: NewRoom, item: Item, slot: Slot, unit: string, balcony: boolean, flip = false) {
   const len = slot.vertical ? base.d : base.w, dep = slot.vertical ? base.w : base.d;
   const beds = item.bedrooms, bathW = 2.2, hallD = 1.8;
   const bedLen = beds ? Math.min(4.2, Math.max(near1((len * 0.5) / beds), bathW + 1)) : 0;
@@ -279,8 +300,9 @@ function splitFlat(add: (r: NewRoom) => Room, base: NewRoom, item: Item, slot: S
   if (dep < 4.6 || live < 2.6) { add({ ...base, unit }); return; }
   const inner = !(slot.strip === "S" || slot.strip === "E"); // corridor is on the far side for N and W strips
   // u runs along the corridor, v runs away from it.
-  const put = (name: string, category: Room["category"], u: number, v: number, du: number, dv: number, sb = 0) => {
-    const v0 = inner ? dep - v - dv : v;
+  const put = (name: string, category: Room["category"], u0: number, v: number, du: number, dv: number, sb = 0) => {
+    // A flipped flat has the same rooms in the opposite order along the corridor, so its bedrooms sit against the other neighbour.
+    const u = flip ? len - u0 - du : u0, v0 = inner ? dep - v - dv : v;
     const r = slot.vertical ? { x: base.x + v0, y: base.y + u, w: dv, d: du } : { x: base.x + u, y: base.y + v0, w: du, d: dv };
     add({ ...base, ...r, name: `${item.name}: ${name}`, category, role: "room", unit, target: null, setback: sb });
   };
@@ -354,8 +376,10 @@ export function autoOpenings(m: BuildingModel): Opening[] {
   return list;
 }
 
-/** Creates the best layout of the requested kind, or explains why it cannot. */
-export function generateModel(brief: Brief, kind: LayoutKind): BuildingModel {
+/** Creates the best layout of the requested kind, or explains why it cannot.
+ *  Variant 0 is the standard plan. A higher variant arranges the rooms differently and is repeatable. */
+export function generateModel(brief: Brief, kind: LayoutKind, variant = 0): BuildingModel {
+  if (!Number.isInteger(variant) || variant < 0) throw new Error("The variant must be a whole number, 0 or more.");
   const floors = assignFloors(brief);
   const house = brief.buildingType === "house";
   const residential = house || ["apartments", "hotel"].includes(brief.buildingType);
@@ -366,7 +390,7 @@ export function generateModel(brief: Brief, kind: LayoutKind): BuildingModel {
   let best: Candidate | null = null;
   const minFlat = floors.some((f) => f.items.some((i) => i.category === "dwelling")) ? 5.6 : 0;
   for (const north of deep.map((d) => Math.max(d, minFlat))) for (const south of deep.map((d) => Math.max(d, minFlat))) for (const courtDepth of courts) for (const stretch of [1, 1.07, 1.15, 1.24, 1.35, 1.5]) {
-    const c = build(brief, floors, kind, { stretch, north, south, corridor, courtDepth });
+    const c = build(brief, floors, kind, { stretch, north, south, corridor, courtDepth }, variant);
     if (c && (!best || c.score < best.score)) best = c;
   }
   if (!best) throw new Error("No layout fits this brief. Try fewer rooms on one floor, or more floors.");
